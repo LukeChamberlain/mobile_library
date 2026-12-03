@@ -112,7 +112,7 @@ export function AuthView({ onSubmit, onGoogle, message, busy }: AuthViewProps) {
   return (
     <main className="auth-shell">
       <section className="auth-card">
-        <a className="brand auth-brand" href="#top"><span className="brand-mark"><img src="/blue-ribbon-logo.webp" alt="" /></span> Blue Ribbon</a>
+        <a className="brand auth-brand" href="#top"><span className="brand-mark"><img src="/blue-ribbon-mark.png" alt="" /></span> Blue Ribbon</a>
         <p className="eyebrow">A BETTER KIND OF BOOK FIND</p>
         <h1>{createAccount ? 'Create your account' : 'Welcome back'}</h1>
         <p className="subtitle">{createAccount ? 'Set up your profile and start building your shelf.' : 'Sign in to start building your shelf.'}</p>

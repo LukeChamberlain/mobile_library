@@ -8,6 +8,7 @@ type WikidataEntity = {
   id: string;
   labels?: { en?: { value: string } };
   descriptions?: { en?: { value: string } };
+  sitelinks?: { enwiki?: { title?: string } };
   claims?: Record<string, Array<{ mainsnak?: { datavalue?: { value?: unknown } } }>>;
 };
 
@@ -58,7 +59,7 @@ export async function findWikidataDetails(book: Book): Promise<WikidataBookDetai
   const entitiesParams = new URLSearchParams({
     action: 'wbgetentities',
     ids: candidates.map(({ id }) => id).join('|'),
-    props: 'labels|descriptions|claims',
+    props: 'labels|descriptions|claims|sitelinks',
     languages: 'en',
     format: 'json',
   });
@@ -101,5 +102,6 @@ export async function findWikidataDetails(book: Book): Promise<WikidataBookDetai
     genres: genreIds.map((id) => related[id]?.labels?.en?.value).filter((name): name is string => Boolean(name)),
     publicationDate: dateFromClaim(matchingEntity),
     entityUrl: `https://www.wikidata.org/wiki/${matchingEntity.id}`,
+    wikipediaTitle: matchingEntity.sitelinks?.enwiki?.title,
   };
 }

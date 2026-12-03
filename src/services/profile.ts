@@ -11,6 +11,7 @@ export type UserProfile = {
   firstName: string;
   email: string;
   avatarUrl: string | null;
+  bio: string;
 };
 
 export function getUserProfile(user: User): UserProfile {
@@ -30,7 +31,23 @@ export function getUserProfile(user: User): UserProfile {
     firstName,
     email: user.email ?? '',
     avatarUrl: stringValue(metadata.avatar_url) || stringValue(metadata.picture) || null,
+    bio: stringValue(metadata.bio),
   };
+}
+
+export async function updateProfileInfo(name: string, bio: string): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const cleanName = name.trim();
+  if (!cleanName) throw new Error('Add a display name for your profile.');
+  const { error } = await supabase.auth.updateUser({
+    data: {
+      full_name: cleanName,
+      first_name: cleanName.split(/\s+/)[0],
+      given_name: cleanName.split(/\s+/)[0],
+      bio: bio.trim(),
+    },
+  });
+  if (error) throw error;
 }
 
 function stringValue(value: unknown): string {
