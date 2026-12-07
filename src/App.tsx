@@ -639,7 +639,7 @@ export default function App() {
       <header className="topbar">
         <a className="brand" href="/" aria-label="Blue Ribbon home" onClick={handleGoHome}>
           <span className="brand-mark">
-            <img src="/blue-ribbon-mark.png" alt="" />
+            <img src={`${import.meta.env.BASE_URL}blue-ribbon-mark.png`} alt="" />
           </span>{" "}
           Blue Ribbon
         </a>
