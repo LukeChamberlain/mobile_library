@@ -87,10 +87,16 @@ export async function findWikidataDetails(book: Book): Promise<WikidataBookDetai
     ({ entities: related = {} } = await fetchJson<WikidataEntitiesResponse>(relatedParams));
   }
 
-  const matchingEntity = exact.find((entity) => {
-    const names = claimIds(entity, 'P50').map((id) => related[id]?.labels?.en?.value?.toLocaleLowerCase());
-    return !book.authors.length || !names.length || book.authors.some((author) => names.includes(author.toLocaleLowerCase()));
-  }) ?? exact[0];
+  const matches = exact.filter(entity => {
+    const kind = entity.descriptions?.en?.value ?? '';
+    const literaryWork = claimIds(entity, 'P31').some(id => ['Q8261', 'Q7725634', 'Q571', 'Q47461344'].includes(id))
+      || /\b(novel|novella|book|memoir|anthology)\b/i.test(kind);
+    if (!literaryWork || /\b(film|series|adaptation|video game)\b/i.test(kind.split(/\bby\b/i)[0])) return false;
+    const names = claimIds(entity, 'P50').map(id => normalizeTitle(related[id]?.labels?.en?.value ?? ''));
+    return book.authors.some(author => names.includes(normalizeTitle(author)));
+  });
+  if (matches.length !== 1) return null;
+  const matchingEntity = matches[0];
   const authorIds = claimIds(matchingEntity, 'P50');
   const genreIds = claimIds(matchingEntity, 'P136');
 

@@ -9,7 +9,7 @@ import { Recommendations } from "./features/profile/Recommendations";
 import { useAuthSession } from "./hooks/useAuthSession";
 import { supabase } from "./lib/supabase";
 import { authenticateWithEmail, authenticateWithGoogle } from "./services/auth";
-import { searchGoogleBooks } from "./services/googleBooks";
+import { searchBooks, type SearchGroup } from "./services/bookSearch";
 import {
   addBookToLibrary,
   enrichSavedBook,
@@ -29,11 +29,6 @@ import {
   type CustomShelf,
 } from "./services/shelves";
 import { findWikidataDetails } from "./services/wikidata";
-import {
-  findWikipediaArticleTitle,
-  getWikipediaSummary,
-  type WikipediaSummary,
-} from "./services/wikipedia";
 import type { Book, BookReview, ReadingStatus, WikidataBookDetails } from "./types/book";
 
 function getErrorMessage(error: unknown): string {
@@ -53,7 +48,8 @@ export default function App() {
   const { session, checkingSession } = useAuthSession();
   const [query, setQuery] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
-  const [results, setResults] = useState<Book[]>([]);
+  const [results, setResults] = useState<SearchGroup[]>([]);
+  const searchRequest = useRef(0);
   const [library, setLibrary] = useState<Book[]>([]);
   const [libraryLoading, setLibraryLoading] = useState(true);
   const [loading, setLoading] = useState(false);
@@ -62,8 +58,6 @@ export default function App() {
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
   const [wikidataDetails, setWikidataDetails] =
     useState<WikidataBookDetails | null>(null);
-  const [wikipediaSummary, setWikipediaSummary] =
-    useState<WikipediaSummary | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState("");
   const [savingBook, setSavingBook] = useState(false);
@@ -297,41 +291,22 @@ export default function App() {
     };
   }, [session?.user.id]);
 
+  const overviewRequest = useRef(0);
   async function handleSelectBook(book: Book) {
+    const request = ++overviewRequest.current;
     setSelectedBook(book);
-    setWikidataDetails(book.wikidata ?? null);
-    setWikipediaSummary(null);
+    setWikidataDetails(null);
     setDetailsError("");
     setMessage("");
 
     setDetailsLoading(true);
-    try {
-      let details = book.wikidata ?? null;
-      if (!details?.wikipediaTitle) {
-        try {
-          details = (await findWikidataDetails(book)) ?? details;
-        } catch {
-          // Wikipedia title search below can still provide an overview if Wikidata is unavailable.
-        }
-      }
-      setWikidataDetails(details);
-      const wikipediaTitle =
-        details?.wikipediaTitle ?? (await findWikipediaArticleTitle(book));
-      if (wikipediaTitle) {
-        setWikipediaSummary(await getWikipediaSummary(wikipediaTitle));
-      }
-    } catch (error) {
-      setDetailsError(
-        error instanceof Error
-          ? error.message
-          : "Could not load the book overview. Try again.",
-      );
-    } finally {
-      setDetailsLoading(false);
-    }
+    const details = await getBookMetadata(book);
+    if (request !== overviewRequest.current) return;
+    setWikidataDetails(details ?? null);
+    setDetailsLoading(false);
   }
 
-  async function handleAddBook(book: Book, details: WikidataBookDetails) {
+  async function handleAddBook(book: Book, details?: WikidataBookDetails) {
     if (!session || library.some((savedBook) => savedBook.id === book.id))
       return;
     setSavingBook(true);
@@ -342,7 +317,7 @@ export default function App() {
     );
     setMessage("");
     try {
-      await addBookToLibrary(session.user.id, book, details, undefined, wikipediaSummary ?? undefined);
+      await addBookToLibrary(session.user.id, book, details);
     } catch (error) {
       setLibrary((current) =>
         current.filter((savedBook) => savedBook.id !== book.id),
@@ -358,22 +333,10 @@ export default function App() {
   }
 
   async function getBookMetadata(book: Book): Promise<WikidataBookDetails | undefined> {
-    if (book.wikidata) return book.wikidata;
     try {
       return (await findWikidataDetails(book)) ?? undefined;
     } catch {
       return undefined;
-    }
-  }
-
-  async function getBookEnrichment(book: Book): Promise<{ details?: WikidataBookDetails; summary?: WikipediaSummary }> {
-    const details = await getBookMetadata(book);
-    try {
-      const articleTitle = details?.wikipediaTitle ?? await findWikipediaArticleTitle(book);
-      const summary = articleTitle ? await getWikipediaSummary(articleTitle) : null;
-      return { details, summary: summary ?? undefined };
-    } catch {
-      return { details };
     }
   }
 
@@ -399,10 +362,10 @@ export default function App() {
           await updateBookStatus(session.user.id, book.id, target.status);
         } else {
           currentStep = "saving the book to your library";
-          const { details, summary } = await getBookEnrichment(book);
+          const details = await getBookMetadata(book);
           const enrichedBook = { ...book, wikidata: details };
           setLibrary((current) => current.map((item) => item.id === book.id ? { ...item, wikidata: details } : item));
-          await addBookToLibrary(session.user.id, enrichedBook, details, target.status, summary);
+          await addBookToLibrary(session.user.id, enrichedBook, details, target.status);
         }
         try {
           await refreshCustomShelves();
@@ -417,10 +380,10 @@ export default function App() {
           setLibrary((current) => [...current, { ...book, status: "want_to_read" }]);
           try {
             currentStep = "saving the book to your library";
-            const { details, summary } = await getBookEnrichment(book);
+            const details = await getBookMetadata(book);
             const enrichedBook = { ...book, wikidata: details };
             setLibrary((current) => current.map((item) => item.id === book.id ? { ...item, wikidata: details } : item));
-            await addBookToLibrary(session.user.id, enrichedBook, details, "want_to_read", summary);
+            await addBookToLibrary(session.user.id, enrichedBook, details, "want_to_read");
             librarySaved = true;
           } catch (error) {
             setLibrary(previousLibrary);
@@ -477,28 +440,25 @@ export default function App() {
       return;
     }
 
+    const request = ++searchRequest.current;
     setHasSearched(true);
     setLoading(true);
     setMessage("");
     setResults([]);
     try {
-      const { books, resultCount } = await searchGoogleBooks(searchTerm);
-      setResults(books);
-      if (!books.length) {
-        setMessage(
-          resultCount
-            ? "No complete individual books matched your search."
-            : "No books found. Try another search.",
-        );
-      }
+      const { groups, notice } = await searchBooks(searchTerm);
+      if (request !== searchRequest.current) return;
+      setResults(groups);
+      setMessage(notice);
     } catch (error) {
+      if (request !== searchRequest.current) return;
       setMessage(
         error instanceof Error
           ? error.message
           : "Search failed. Check your connection and API key, then try again.",
       );
     } finally {
-      setLoading(false);
+      if (request === searchRequest.current) setLoading(false);
     }
   }
 
@@ -560,6 +520,8 @@ export default function App() {
     setSelectedBook(null);
     setQuery("");
     setResults([]);
+    searchRequest.current++;
+    setLoading(false);
     setHasSearched(false);
     setMessage("");
     setProfileNotice("");
@@ -640,7 +602,6 @@ export default function App() {
           })()}
           customShelves={customShelves.filter((shelf) => shelf.books.some((book) => book.id === selectedBook.id)).map((shelf) => shelf.name)}
           details={wikidataDetails}
-          wikipediaSummary={wikipediaSummary}
           loading={detailsLoading}
           saved={library.some((book) => book.id === selectedBook.id)}
           saving={savingBook || libraryLoading}
@@ -648,7 +609,6 @@ export default function App() {
           onBack={() => {
             setSelectedBook(null);
             setWikidataDetails(null);
-            setWikipediaSummary(null);
             setDetailsError("");
             setMessage("");
             if (returnToProfile.current) {
@@ -657,7 +617,7 @@ export default function App() {
             }
           }}
           onSave={() =>
-            wikidataDetails && void handleAddBook(selectedBook, wikidataDetails)
+            void handleAddBook(selectedBook, wikidataDetails ?? undefined)
           }
         />
       ) : (
@@ -692,18 +652,11 @@ export default function App() {
             </aside>
           </section>
 
-          <Recommendations
-            userId={session.user.id}
-            books={library}
-            libraryLoading={libraryLoading}
-            onOpenBook={(book) => void handleSelectBook(book)}
-            onAddToWantToRead={(book) => handleAssignSearchBook(book, { type: 'status', status: 'want_to_read' })}
-          />
-
-          {results.length > 0 && (
+          {results.map(group => (
             <BookSection
-              title="Search results"
-              books={results}
+              key={group.title}
+              title={group.title}
+              books={group.books}
               library={library}
               customShelves={customShelves}
               onAssignToShelf={handleAssignSearchBook}
@@ -711,7 +664,15 @@ export default function App() {
               onSelect={(book) => void handleSelectBook(book)}
               disableActions={libraryLoading || shelvesLoading}
             />
-          )}
+          ))}
+
+          <Recommendations
+            userId={session.user.id}
+            books={library}
+            libraryLoading={libraryLoading}
+            onOpenBook={(book) => void handleSelectBook(book)}
+            onAddToWantToRead={(book) => handleAssignSearchBook(book, { type: 'status', status: 'want_to_read' })}
+          />
         </>
       )}
       <footer className="footer">Your library is saved to your account.</footer>

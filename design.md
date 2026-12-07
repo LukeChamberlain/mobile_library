@@ -1,41 +1,53 @@
-# Blue Ribbon — Initial Project Design
+# Blue Ribbon Final Project Report
 
-## Project purpose and goals
+## Project summary
 
-Blue Ribbon is a responsive book-discovery and reading-tracker website. A reader can search for a book, open an overview, and save it to a personal library. The longer-term goal is to recommend books based on what each reader likes—including themes, genre, reading difficulty, length, complexity, and their own ratings—instead of relying only on broad popularity or genre labels.
+Blue Ribbon is a responsive book-discovery and reading-tracker website. It helps readers search for books, organize a personal library, review what they liked, and receive recommendations based primarily on synopsis similarity and secondarily on their personal preferences.
 
-- Make it easy to search for an individual book and review its available details.
-- Let a signed-in reader save books and keep a personal reading list across devices.
-- Track reading status and ratings, then collect more specific preference feedback.
-- Build recommendations that can explain why a book may be a good fit.
-- Prototype semantic/vector search if there is enough time after the core library works.
+## Links
 
-## Initial data model / ERD
+- GitHub repository: [LukeChamberlain/mobile_library](https://github.com/LukeChamberlain/mobile_library)
+- Class-channel post: **Add the class-channel post link before submitting.**
+- Sharing decision: yes, share
 
-The first two entities and their relationship support accounts with personal libraries. `USER_PREFERENCES` and `BOOK_EMBEDDINGS` are planned additions for recommendations; they are not part of the current database migrations yet.
+## Diagrams
+
+### Data model
+
+The diagram shows the main data stored by the current application. Supabase Auth owns account records. The other entities are stored in Supabase Postgres.
 
 ```mermaid
 erDiagram
     AUTH_USER ||--o{ USER_BOOK : saves
     BOOK ||--o{ USER_BOOK : appears_in
-    AUTH_USER ||--o{ USER_PREFERENCE : answers
-    BOOK ||--o| BOOK_EMBEDDING : represented_by
+    AUTH_USER ||--o{ BOOK_SHELF : creates
+    BOOK_SHELF ||--o{ BOOK_SHELF_BOOK : contains
+    BOOK ||--o{ BOOK_SHELF_BOOK : appears_on
+    BOOK ||--o{ BOOK_SOURCE_RECORD : described_by
+    BOOK ||--o{ BOOK_TAG_ASSIGNMENT : has
+    BOOK_TAG ||--o{ BOOK_TAG_ASSIGNMENT : classifies
+    BOOK ||--o| BOOK_DESCRIPTION_EMBEDDING : represented_by
 
     AUTH_USER {
         uuid id PK
         text email
-        text display_name
+        jsonb user_metadata
     }
 
     BOOK {
         text google_books_id PK
-        text wikidata_id
         text title
         text_array authors
-        text description
-        text_array genres
+        text synopsis
+        text synopsis_source
+        text synopsis_hash
+        text cover_url
+        text_array categories
+        text_array openlibrary_subjects
+        text isbn_10
+        text isbn_13
+        integer page_count
         text publication_date
-        text wikidata_url
     }
 
     USER_BOOK {
@@ -43,77 +55,152 @@ erDiagram
         text google_books_id PK, FK
         text status
         smallint rating
+        text_array liked_themes
+        text_array disliked_themes
+        text_array liked_aspects
+        text_array disliked_aspects
+        text author_preference
+        text review_text
         timestamptz added_at
     }
 
-    USER_PREFERENCE {
-        uuid preference_id PK
+    BOOK_SHELF {
+        uuid id PK
         uuid user_id FK
-        text aspect
-        text preference_value
-        numeric strength
+        text name
+        text description
     }
 
-    BOOK_EMBEDDING {
+    BOOK_SHELF_BOOK {
+        uuid shelf_id PK, FK
+        uuid user_id FK
+        text google_books_id PK, FK
+    }
+
+    BOOK_SOURCE_RECORD {
+        text google_books_id PK, FK
+        text source_name
+        text external_id
+        text source_url
+        jsonb payload
+    }
+
+    BOOK_TAG {
+        uuid id PK
+        text tag_type
+        text name
+    }
+
+    BOOK_TAG_ASSIGNMENT {
+        uuid id PK
+        text google_books_id FK
+        uuid book_tag_id FK
+        text source_name
+        numeric confidence
+    }
+
+    BOOK_DESCRIPTION_EMBEDDING {
         text google_books_id PK, FK
         text model_name
+        text description_hash
         vector embedding
     }
 ```
 
-**Relationship notes:** `USER_BOOK` is the join table that lets one user save many books and lets one catalog book appear in many users' libraries. A user's rating and reading status belong on that relationship because they are specific to that user's experience of the book. Preference and embedding records are future recommendation data.
+`USER_BOOK` stores information that belongs to one reader's experience, such as a rating, reading status, and review feedback. `BOOK` stores shared catalog data so the same book does not need to be duplicated for every user. A synopsis hash connects each vector to the exact synopsis used to create it.
 
-## Rough system design
+### System design
 
 ```mermaid
 flowchart LR
-    Reader((Reader)) --> Web[Blue Ribbon website<br/>React + TypeScript + Vite]
-    Web -->|Search by title or author| Google[Google Books API]
-    Web -->|Look up structured book facts| Wiki[Wikidata API]
-    Web <-->|Sign in and session| Auth[Supabase Auth]
-    Web <-->|Read and save library| DB[(Supabase Postgres)]
-    Web -->|Future: request recommendations| DB
-    DB -->|Future: similarity search| Vec[pgvector extension]
+    Reader((Reader)) --> Web[Blue Ribbon website\nReact + TypeScript + Vite]
+    Web <-->|Email or Google session| Auth[Supabase Auth]
+    Web -->|Search title or author| Google[Google Books API]
+    Web -->|Read and save catalog/library data| DB[(Supabase Postgres)]
+    Web -->|Structured book lookup| Wiki[Wikidata API]
+    Web -->|Edition metadata and subjects| Open[Open Library API]
+    DB -->|Current synopsis vectors| Vec[pgvector]
+    Web -->|Request embedding| Embed[Supabase Edge Function\nembed-books]
+    Embed -->|Create and store vectors| Vec
+    Cron[Supabase cron + pg_net] -->|Retry missing or stale vectors| Embed
+    Vec -->|Cosine similarity| Recs[Recommendations and similar books]
+    Recs --> Web
 ```
 
-**Main interactions:** The browser searches Google Books and displays results. When a reader opens an overview, the app looks for a matching Wikidata item and shows a source link when it finds one. Supabase Auth manages accounts; Supabase Postgres stores catalog and per-user library records. In a later phase, preference answers and book data can be turned into vectors and compared with pgvector to help rank recommendations.
+The browser searches Google Books and the local catalog in parallel. When a book is saved, confirmed Google Books synopsis data is stored in the catalog. The Edge Function embeds that synopsis with `Supabase/gte-small`. pgvector compares the resulting vector with other current synopsis vectors. Ratings, authors, genres, themes, and review choices provide additional ranking signals.
 
-## Rough user flow
+### User flow
 
 ```mermaid
 flowchart LR
-    Search[Search for a book] --> Results[Review results]
+    Search[Search for a book] --> Results[Review individual results]
     Results --> Overview[Open book overview]
-    Overview --> Save[Save to my library]
+    Overview --> Save[Save to library or shelf]
     Save --> Track[Set reading status and rating]
-    Track --> Feedback[Answer what I liked]
-    Feedback --> Recs[See personalized recommendations]
+    Track --> Feedback[Record liked and disliked themes or aspects]
+    Feedback --> Recs[See personalized recommendations on the home page]
 ```
 
-## Initial daily goals through the December 16, 2026 deadline
+## Daily goals through the December 16, 2026 deadline
 
-| Date        | Goal                                                                                      |
-| ----------- | ----------------------------------------------------------------------------------------- |
-| Wed, Nov 18 | Write down the project scope, MVP, and initial system/data diagrams.                      |
-| Thu, Nov 19 | Review the current app flow and make a short list of gaps to the MVP.                     |
-| Fri, Nov 20 | Confirm the Supabase schema and apply the required book-library migrations.               |
-| Sat, Nov 21 | Try several searches and note where results or Wikidata matches are incomplete.           |
-| Sun, Nov 22 | Catch up on notes and adjust the remaining work to the course schedule.                   |
-| Mon, Nov 23 | Improve the search-to-overview flow and make the back action clear.                       |
-| Tue, Nov 24 | Improve loading, no-match, and error states on the overview page.                         |
-| Wed, Nov 25 | Confirm saving, loading, and removing books works for a signed-in account.                |
-| Thu, Nov 26 | Review the user-library fields and decide how reading status and ratings should work.     |
-| Fri, Nov 27 | Add or refine reading status and rating controls.                                         |
-| Sat, Nov 28 | Sketch a short preference questionnaire about themes, genre, difficulty, and length.      |
-| Sun, Nov 29 | Refine the preference questions and identify which answers should affect recommendations. |
-| Mon, Nov 30 | Add database fields/tables for user preference feedback.                                  |
-| Tue, Dec 1  | Create an explainable, rule-based recommendation approach as the first baseline.          |
-| Wed, Dec 2  | Implement a first recommendation list using saved books and preference answers.           |
-| Thu, Dec 3  | Add a short “why this was recommended” explanation for each result.                       |
-| Fri, Dec 4  | Try the recommendation flow with a few different sample reader profiles.                  |
-| Sat, Dec 5  | Review which book metadata is available and decide what can power matching.               |
-| Sun, Dec 6  | Catch up, write down open questions, and keep the scope realistic.                        |
-| Mon, Dec 7  | If the baseline works, sketch the vector-search data flow and required schema.            |
-| Tue, Dec 8  | Prototype vector storage/search with a small set of permitted book facts, if time allows. |
-| Wed, Dec 9  | Compare the prototype's results with the rule-based baseline; document limitations.       |
-| Thu, Dec 10 | Check account ownership rules and make sure users only access their own library.          |
+| Date | Goal |
+| --- | --- |
+| Wed, Nov 18 | Define the project scope, MVP, and initial system and data diagrams. |
+| Thu, Nov 19 | Review the app flow and list gaps in the MVP. |
+| Fri, Nov 20 | Confirm the Supabase schema and apply the book-library migrations. |
+| Sat, Nov 21 | Test searches and record incomplete results or metadata matches. |
+| Sun, Nov 22 | Review notes and adjust the remaining work to the course schedule. |
+| Mon, Nov 23 | Improve the search-to-overview flow and back navigation. |
+| Tue, Nov 24 | Improve loading, no-match, and error states. |
+| Wed, Nov 25 | Verify saving, loading, and removing books for signed-in users. |
+| Thu, Nov 26 | Finalize reading status and rating behavior. |
+| Fri, Nov 27 | Add and refine rating controls. |
+| Sat, Nov 28 | Sketch preference questions about themes, genre, difficulty, and length. |
+| Sun, Nov 29 | Decide which preference answers should affect recommendations. |
+| Mon, Nov 30 | Add structured review feedback to the database. |
+| Tue, Dec 1 | Build an explainable rule-based recommendation baseline. |
+| Wed, Dec 2 | Implement recommendations from saved books and feedback. |
+| Thu, Dec 3 | Add explanations for recommendation matches. |
+| Fri, Dec 4 | Test recommendations with different reader profiles. |
+| Sat, Dec 5 | Review available metadata and matching signals. |
+| Sun, Dec 6 | Review open issues and keep the scope realistic. |
+| Mon, Dec 7 | Verify synopsis-based vector search and stale-vector handling. |
+| Tue, Dec 8 | Test ISBN imports and background embedding retries. |
+| Wed, Dec 9 | Compare vector recommendations with the rule-based signals. |
+| Thu, Dec 10 | Verify account ownership and Row Level Security rules. |
+| Fri, Dec 11 | Run an end-to-end test with a fresh account. |
+| Sat, Dec 12 | Record the project demo video or GIF. |
+| Sun, Dec 13 | Fix issues found during the demo test. |
+| Mon, Dec 14 | Finalize the report, diagrams, and project screenshots. |
+| Tue, Dec 15 | Push the final project to GitHub and publish the class-channel post. |
+| Wed, Dec 16 | Submit the final report and confirm the sharing decision. |
+
+## Demo video or GIF
+
+**Add the demo video or GIF link before submitting the final project.**
+
+## What I learned
+
+1. This was my first time using AI to help me make an app fully from start to finish. I have obviously used AI to write certain functions or to help debug but I have never asked it to the majority of the heavy lifting as was done in this project. I initally thought that it would be very easy and I would give it a prompt and it would write the whole thing. Through this project I learned that I still need to know the whole database structure and the product of AI will turn out better when I give it more strict guidance and instructions.
+2. I learned a lot about the most effective ways to store data. My application works by calling google's book API and from that I can get the IBSN and other and I use that to collect information from wikidata, open library and I used to get information from wikipedia but I changed that becuase it wasn't as accurate as I wanted. I record that information into the database in order to make an effective vector embedding.
+3. I learned how embeddings work better and how to make an effective vector search my application currently compares the meanings of the synompsis instead of just key words in theory giving the user better recommendations then just matching key words. I also adjust the recommendations based on what the user put for how much they liked/disliked Favorite authors, Genres, Liked themes, Disliked themes, Liked and disliked story aspects, Author preferences.
+
+## Does the project integrate with AI?
+
+Yes. Blue Ribbon uses Supabase AI to create 384-value embeddings from confirmed book synopses. pgvector compares those embeddings with cosine similarity to find books with related stories. Reader feedback remains a separate ranking signal.
+
+## How I used AI to build the project
+
+I used AI to help implement database migrations, React components, Supabase queries, authentication flows, API integrations, vector search, error handling, and debugging. I chose the product direction, defined the recommendation signals, reviewed the generated code, tested the application, and refined the design.
+
+## Why this project is interesting to me
+
+I enjoy reading and finding books that match a specific feeling or interest. Many recommendation systems rely heavily on popularity or broad genre labels, which can produce suggestions that do not fit a reader's actual preferences. Blue Ribbon interests me because it compares book content and combines that comparison with the reader's own ratings, themes, authors, and review feedback.
+
+## Failover, scaling, performance, authentication, and concurrency
+
+- **Failover:** Search can use the local catalog when Google Books is unavailable. If vector search fails, the app falls back to metadata and reader-preference matching. Embedding failures do not prevent books from being saved and are retried in the background.
+- **Scaling:** The shared catalog prevents duplicate book records for different users. Batch imports, a vector similarity index, and background processing support a growing catalog.
+- **Performance:** Local and external searches run in parallel. Results are limited, embeddings are stored and reused, and vector searches return only the closest matches.
+- **Authentication:** Supabase Auth supports email/password and Google login. Row Level Security protects user libraries, ratings, reviews, and shelves.
+- **Concurrency:** Unique keys and upserts prevent duplicate library records. Synopsis hashes prevent stale embeddings from replacing newer ones. Background jobs claim work safely so multiple jobs do not process the same book simultaneously.

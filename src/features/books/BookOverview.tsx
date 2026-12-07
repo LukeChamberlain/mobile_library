@@ -1,12 +1,10 @@
 import type { Book, ReadingStatus, WikidataBookDetails } from '../../types/book';
-import type { WikipediaSummary } from '../../services/wikipedia';
 
 type BookOverviewProps = {
   book: Book;
   readingShelf: ReadingStatus | null;
   customShelves: string[];
   details: WikidataBookDetails | null;
-  wikipediaSummary: WikipediaSummary | null;
   loading: boolean;
   saved: boolean;
   saving: boolean;
@@ -22,7 +20,7 @@ const READING_SHELF_LABELS: Record<ReadingStatus, string> = {
   did_not_finish: 'Did not finish',
 };
 
-export function BookOverview({ book, readingShelf, customShelves, details, wikipediaSummary, loading, saved, saving, error, onBack, onSave }: BookOverviewProps) {
+export function BookOverview({ book, readingShelf, customShelves, details, loading, saved, saving, error, onBack, onSave }: BookOverviewProps) {
   return (
     <section className="overview-page" aria-labelledby="overview-title">
       <button className="back-button" onClick={onBack}>← Back to books</button>
@@ -44,6 +42,12 @@ export function BookOverview({ book, readingShelf, customShelves, details, wikip
             </div>
           </section>}
 
+          {book.synopsisSource && book.description && <section aria-labelledby="synopsis-title">
+            <h2 id="synopsis-title">Synopsis</h2>
+            <p>{book.description}</p>
+            <p className="source-note"><a href={`https://books.google.com/books?id=${encodeURIComponent(book.id)}`} target="_blank" rel="noreferrer">View this edition on Google Books</a></p>
+          </section>}
+
           {loading && <p className="overview-state">Looking for book information…</p>}
           {error && <p className="notice" role="status">{error}</p>}
           {!loading && details && (
@@ -61,18 +65,9 @@ export function BookOverview({ book, readingShelf, customShelves, details, wikip
             </>
           )}
           {!loading && !details && !error && (
-            <p className="overview-state">Wikidata did not have a confident match for this title. Wikipedia information may still be available below.</p>
+            <p className="overview-state">No confirmed Wikidata match for this book.</p>
           )}
-          {!loading && <section className="wikipedia-summary" aria-labelledby="wikipedia-summary-title">
-            <h2 id="wikipedia-summary-title">From Wikipedia</h2>
-            {wikipediaSummary
-              ? <>
-                <p>{wikipediaSummary.extract}</p>
-                <p className="source-note">Text from Wikipedia contributors: <a href={wikipediaSummary.url} target="_blank" rel="noreferrer">{wikipediaSummary.title}</a>. See the article for its edit history and reuse information.</p>
-              </>
-              : <p className="overview-state">No matching English Wikipedia article was found for this title.</p>}
-          </section>}
-          {details && <button className="primary-button save-book-button" onClick={onSave} disabled={saved || saving}>{saving ? 'Saving…' : saved ? 'In your library' : 'Add to my library'}</button>}
+          <button className="primary-button save-book-button" onClick={onSave} disabled={saved || saving}>{saving ? 'Saving…' : saved ? 'In your library' : 'Add to my library'}</button>
         </div>
       </article>
     </section>

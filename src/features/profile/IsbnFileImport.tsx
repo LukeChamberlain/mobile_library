@@ -1,3 +1,4 @@
+import { canonicalIsbn } from '../../services/isbn';
 import { useRef, useState } from 'react';
 import type { Book } from '../../types/book';
 import { importBooksToCatalogBatch, loadCatalogBookIds } from '../../services/library';
@@ -19,36 +20,31 @@ type IsbnJob = {
 const CHECKPOINT_SIZE = 25;
 const JOB_STORAGE_PREFIX = 'blue-ribbon-isbn-import:';
 
-function isValidIsbn10(value: string): boolean {
-  if (!/^\d{9}[\dX]$/.test(value)) return false;
-  const sum = [...value].reduce((total, digit, index) => total + (10 - index) * (digit === 'X' ? 10 : Number(digit)), 0);
-  return sum % 11 === 0;
+function repairedIsbn13(value: string): string | null {
+  const digits = value.replace(/[-\s]/g, '').toUpperCase();
+  if (!/^(?:978|979)\d{10}$/.test(digits)) return null;
+  const firstTwelve = digits.slice(0, 12);
+  const sum = [...firstTwelve].reduce(
+    (total, digit, index) => total + Number(digit) * (index % 2 === 0 ? 1 : 3),
+    0,
+  );
+  return `${firstTwelve}${(10 - (sum % 10)) % 10}`;
 }
 
-function isbn13CheckDigit(firstTwelve: string): string {
-  const sum = [...firstTwelve].reduce((total, digit, index) => total + Number(digit) * (index % 2 === 0 ? 1 : 3), 0);
-  return String((10 - (sum % 10)) % 10);
-}
-
-function parseIsbnFile(contents: string) {
+function parseIsbnFile(contents: string, repairCheckDigits: boolean) {
   const tokens = contents.replace(/^\uFEFF/, '').split(/[\s,;]+/).map((token) =>
-    token.replace(/^ISBN(?:-1[03])?:?/i, '').replace(/[^\dXx]/g, '').toUpperCase()).filter(Boolean);
+    token.replace(/^ISBN(?:-1[03])?:?/i, '').replace(/^["']|["']$/g, '').toUpperCase()).filter(Boolean);
   const items = new Map<string, IsbnItem>();
   let skipped = 0;
   let duplicates = 0;
   let corrected = 0;
-
   for (const token of tokens) {
-    let isbn: string | null = null;
-    let wasCorrected = false;
-    if (/^(?:978|979)\d{10}$/.test(token)) {
-      const expectedCheck = isbn13CheckDigit(token.slice(0, 12));
-      isbn = `${token.slice(0, 12)}${expectedCheck}`;
-      wasCorrected = isbn !== token;
-    } else if (isValidIsbn10(token)) {
-      isbn = token;
+    let isbn = canonicalIsbn(token);
+    const repaired = !isbn && repairCheckDigits ? repairedIsbn13(token) : null;
+    if (repaired) {
+      isbn = repaired;
+      corrected += 1;
     }
-
     if (!isbn) {
       skipped += 1;
       continue;
@@ -57,8 +53,7 @@ function parseIsbnFile(contents: string) {
       duplicates += 1;
       continue;
     }
-    items.set(isbn, { isbn, corrected: wasCorrected });
-    if (wasCorrected) corrected += 1;
+    items.set(isbn, { isbn, corrected: Boolean(repaired) });
   }
 
   return { items: [...items.values()], skipped, duplicates, corrected };
@@ -83,6 +78,7 @@ export function IsbnFileImport({ userId }: { userId: string }) {
   const [liveChecked, setLiveChecked] = useState(0);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
+  const [repairCheckDigits, setRepairCheckDigits] = useState(true);
   const stopRequested = useRef(false);
 
   function saveJob(nextJob: IsbnJob) {
@@ -95,7 +91,7 @@ export function IsbnFileImport({ userId }: { userId: string }) {
     setError('');
     setNotice('');
     try {
-      const parsed = parseIsbnFile(await file.text());
+      const parsed = parseIsbnFile(await file.text(), repairCheckDigits);
       if (!parsed.items.length) {
         setError('No valid ISBN-10 or ISBN-13 values were found in that file.');
         return;
@@ -119,7 +115,7 @@ export function IsbnFileImport({ userId }: { userId: string }) {
   async function searchWithRateRetry(isbn: string) {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await searchGoogleBooks(`isbn:${isbn}`);
+        return await searchGoogleBooks(`isbn:${isbn}`, { exactIsbn: true });
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : '';
         if (!message.includes('rate-limiting') || attempt >= 4) throw cause;
@@ -214,6 +210,11 @@ export function IsbnFileImport({ userId }: { userId: string }) {
     <div className="isbn-import-controls">
       <label className="field-label" htmlFor="isbn-file">Choose one ISBN document</label>
       <input id="isbn-file" type="file" accept=".txt,.csv,text/plain,text/csv" disabled={running} onChange={(event) => { void loadFile(event.currentTarget.files?.[0]); event.currentTarget.value = ''; }} />
+      <label className="checkbox-label">
+        <input type="checkbox" checked={repairCheckDigits} disabled={running} onChange={(event) => setRepairCheckDigits(event.target.checked)} />
+        Repair invalid ISBN-13 check digits
+      </label>
+      <small className="import-option-note">The first 12 digits stay the same. Blue Ribbon recalculates only the final check digit.</small>
       {job && !running && <button className="remove-button" type="button" onClick={clearJob}>Clear saved list</button>}
     </div>
     {job && <>
@@ -240,6 +241,6 @@ export function IsbnFileImport({ userId }: { userId: string }) {
     </>}
     {error && <p className="notice" role="alert">{error}</p>}
     {notice && <p className="profile-notice" role="status">{notice}</p>}
-    <p className="import-footnote">Each ISBN uses one Google Books search. Books save automatically in small database batches and go to the shared catalog, not your personal shelf. If Google’s daily quota runs out, wait for it to reset and choose resume.</p>
+    <p className="import-footnote">Each ISBN uses one Google Books search. Exact ISBN results are accepted even when Google leaves out a cover or author. Collection editions are still skipped. Books save automatically in small database batches and go to the shared catalog, not your personal shelf. If Google’s daily quota runs out, wait for it to reset and choose resume.</p>
   </section>;
 }

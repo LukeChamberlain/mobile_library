@@ -3,14 +3,15 @@ import { supabase } from '../lib/supabase';
 import { getGoogleBookById } from './googleBooks';
 import { findOpenLibraryMatch, type OpenLibraryMatch } from './openLibrary';
 import { findWikidataDetails } from './wikidata';
-import { findWikipediaArticleTitle, getWikipediaSummary, type WikipediaSummary } from './wikipedia';
+import { getWikipediaSummary, type WikipediaSummary } from './wikipedia';
 import type { Book, BookReview, BookShelfStatus, ReadingStatus, WikidataBookDetails } from '../types/book';
 
 type BookRecord = {
   google_books_id: string;
   title: string;
   authors: string[];
-  description: string | null;
+  synopsis: string | null;
+  synopsis_source: string | null;
   cover_url: string | null;
   categories: string[];
   wikidata_id: string | null;
@@ -51,7 +52,7 @@ type UserBookRecord = {
 };
 
 type CatalogRecommendationRecord = Pick<BookRecord,
-  'google_books_id' | 'title' | 'authors' | 'description' | 'cover_url' | 'categories' | 'wikidata_id' |
+  'google_books_id' | 'title' | 'authors' | 'synopsis' | 'synopsis_source' | 'cover_url' | 'categories' | 'wikidata_id' |
   'wikidata_description' | 'wikidata_authors' | 'wikidata_genres' | 'publication_date' | 'wikidata_url' |
   'subtitle' | 'publisher' | 'published_date_text' | 'published_year' | 'page_count' | 'language_code' |
   'print_type' | 'google_average_rating' | 'google_ratings_count' | 'isbn_10' | 'isbn_13' | 'preview_url' |
@@ -68,6 +69,15 @@ export type BookRecommendation = {
 function requireSupabase() {
   if (!supabase) throw new Error('Connect your Supabase project before saving books.');
   return supabase;
+}
+
+async function saveVolumeSynopses(client: NonNullable<typeof supabase>, books: Book[], fullVolume = false) {
+  const volumes = books.flatMap(book => book.googleBooks?.rawVolumeInfo
+    ? [{ id: book.id, volume_info: book.googleBooks.rawVolumeInfo, full_volume: fullVolume }]
+    : []);
+  if (!volumes.length) return;
+  const { error } = await client.rpc('save_volume_synopses', { volumes });
+  if (error) throw error;
 }
 
 async function requestBookEmbeddings(googleBooksIds: string[]): Promise<void> {
@@ -137,6 +147,7 @@ async function getCachedOpenLibraryRecord(
     .select('payload')
     .eq('google_books_id', googleBooksId)
     .eq('source_name', 'open_library')
+    .contains('payload', { version: 2 })
     .limit(1)
     .maybeSingle();
   if (error) throw error;
@@ -155,11 +166,9 @@ async function addBookToCatalog(
   const cachedOpenLibrary = await getCachedOpenLibraryRecord(client, book.id);
   const openLibrary = cachedOpenLibrary ?? await findOpenLibraryMatch(book);
   const openLibrarySubjects = openLibrary?.subject ?? [];
-  const isbn10 = google?.industryIdentifiers.find((item) => item.type === 'ISBN_10')?.identifier
-    ?? openLibrary?.isbn?.find((identifier) => identifier.replace(/[-\s]/g, '').length === 10);
-  const isbn13 = google?.industryIdentifiers.find((item) => item.type === 'ISBN_13')?.identifier
-    ?? openLibrary?.isbn?.find((identifier) => identifier.replace(/[-\s]/g, '').length === 13);
-  const publishedDate = google?.publishedDate ?? (openLibrary?.first_publish_year ? String(openLibrary.first_publish_year) : undefined);
+  const isbn10 = google?.industryIdentifiers.find((item) => item.type === 'ISBN_10')?.identifier;
+  const isbn13 = google?.industryIdentifiers.find((item) => item.type === 'ISBN_13')?.identifier;
+  const publishedDate = google?.publishedDate ?? openLibrary?.published;
   const year = publishedDate?.match(/\b(1[0-9]{3}|20[0-9]{2})\b/)?.[0];
   const googleSourcePayload = google?.rawVolumeInfo ?? {
     id: book.id,
@@ -171,10 +180,10 @@ async function addBookToCatalog(
 
   const catalogData = {
     google_books_id: book.id,
-    title: details?.title ?? book.title,
+    title: book.title,
     subtitle: google?.subtitle ?? null,
-    authors: details?.authors ?? book.authors,
-    description: details?.description ?? book.description ?? null,
+    authors: book.authors,
+    description: book.description ?? null,
     cover_url: book.thumbnail ?? null,
     categories: google?.categories ?? book.categories ?? [],
     wikidata_id: details?.id ?? null,
@@ -186,8 +195,8 @@ async function addBookToCatalog(
     publisher: google?.publisher ?? openLibrary?.publisher?.[0] ?? null,
     published_date_text: publishedDate ?? null,
     published_year: year ? Number(year) : null,
-    page_count: google?.pageCount && google.pageCount > 0 ? google.pageCount : openLibrary?.number_of_pages_median ?? null,
-    language_code: google?.language ?? openLibrary?.language?.[0] ?? null,
+    page_count: google?.pageCount && google.pageCount > 0 ? google.pageCount : openLibrary?.pages ?? null,
+    language_code: google?.language ?? null,
     print_type: google?.printType ?? null,
     google_average_rating: google?.averageRating ?? null,
     google_ratings_count: google?.ratingsCount ?? null,
@@ -207,6 +216,8 @@ async function addBookToCatalog(
       ignoreDuplicates: true,
     });
   if (error) throw error;
+
+  await saveVolumeSynopses(client, [book], updateExisting);
 
   const sourceRecords = [{
     google_books_id: book.id,
@@ -309,6 +320,7 @@ export async function importBooksToCatalogBatch(userId: string, books: Book[]): 
     ignoreDuplicates: true,
   });
   if (booksError) throw booksError;
+  await saveVolumeSynopses(client, books);
   try {
     await requestBookEmbeddings(books.map((book) => book.id));
   } catch (error) {
@@ -397,13 +409,11 @@ export async function enrichSavedBook(userId: string, savedBook: Book): Promise<
   const freshBook = await getGoogleBookById(savedBook.id);
   if (!freshBook) throw new Error(`Google Books no longer has a record for “${savedBook.title}”.`);
 
-  let details = savedBook.wikidata;
-  if (!details) {
-    try { details = (await findWikidataDetails(freshBook)) ?? undefined; } catch { /* optional source */ }
-  }
+  let details: WikidataBookDetails | undefined;
+  try { details = (await findWikidataDetails(freshBook)) ?? undefined; } catch { /* optional source */ }
   let wikipediaSummary: WikipediaSummary | undefined;
   try {
-    const articleTitle = details?.wikipediaTitle ?? await findWikipediaArticleTitle(freshBook);
+    const articleTitle = details?.wikipediaTitle;
     if (articleTitle) wikipediaSummary = (await getWikipediaSummary(articleTitle)) ?? undefined;
   } catch { /* optional source */ }
 
@@ -468,12 +478,15 @@ function recommendationDescriptionTerms(description: string | undefined): Set<st
   return new Set((description ?? '').slice(0, 2600).toLocaleLowerCase().match(/[\p{L}]{4,}/gu)?.filter((word) => !stopWords.has(word)) ?? []);
 }
 
-function mapCatalogRecommendation(row: CatalogRecommendationRecord): Book {
+export const catalogBookColumns = 'google_books_id,title,authors,synopsis,synopsis_source,cover_url,categories,wikidata_id,wikidata_description,wikidata_authors,wikidata_genres,publication_date,wikidata_url,subtitle,publisher,published_date_text,published_year,page_count,language_code,print_type,google_average_rating,google_ratings_count,isbn_10,isbn_13,preview_url,info_url,canonical_url,openlibrary_subjects,metadata_updated_at';
+
+export function mapCatalogRecommendation(row: CatalogRecommendationRecord): Book {
   return {
     id: row.google_books_id,
     title: row.title,
     authors: row.authors ?? [],
-    description: row.description ?? undefined,
+    description: row.synopsis ?? undefined,
+    synopsisSource: row.synopsis_source ?? undefined,
     thumbnail: row.cover_url ?? undefined,
     categories: [...new Set([
       ...(row.categories ?? []),
@@ -555,7 +568,7 @@ export async function loadRecommendations(library: Book[], limit = 8, excludeIds
     .slice(0, 8)
     .map(([category]) => category);
   const authorsToQuery = [...new Set(liked.flatMap((book) => book.authors))].slice(0, 8);
-  const columns = 'google_books_id,title,authors,description,cover_url,categories,wikidata_id,wikidata_description,wikidata_authors,wikidata_genres,publication_date,wikidata_url,subtitle,publisher,published_date_text,published_year,page_count,language_code,print_type,google_average_rating,google_ratings_count,isbn_10,isbn_13,preview_url,info_url,canonical_url,openlibrary_subjects,metadata_updated_at';
+  const columns = catalogBookColumns;
   let records: CatalogRecommendationRecord[] = [];
   type PlotMatch = { google_books_id: string; seed_id: string; similarity: number };
   const vectorResult = await client.rpc('match_my_rated_books', { p_exclude_book_ids: excludeIds });
@@ -598,12 +611,12 @@ export async function loadRecommendations(library: Book[], limit = 8, excludeIds
   const seeds = liked.map((book) => ({
     book,
     categories: recommendationCategoryTokens([...(book.categories ?? []), ...(book.wikidata?.genres ?? [])]),
-    terms: recommendationDescriptionTerms(book.description),
+    terms: recommendationDescriptionTerms(book.synopsisSource ? book.description : undefined),
   }));
 
   const rankedRecommendations = candidates.map((candidate) => {
     const categories = recommendationCategoryTokens(candidate.categories ?? []);
-    const descriptionText = `${candidate.description ?? ''} ${candidate.wikidata?.description ?? ''}`;
+    const descriptionText = candidate.description ?? '';
     const terms = recommendationDescriptionTerms(descriptionText);
     const searchableText = `${candidate.title} ${descriptionText} ${(candidate.categories ?? []).join(' ')}`.toLocaleLowerCase();
     let score = 0;
@@ -670,12 +683,14 @@ export async function loadRecommendations(library: Book[], limit = 8, excludeIds
       book: candidate,
       score,
       descriptionScore: vectorHit?.similarity ?? descriptionScore,
+      // Keep reader preferences bounded so plot similarity carries most of the weight.
+      rankingScore: 0.90 * (vectorHit?.similarity ?? descriptionScore) + 0.10 * Math.tanh(score / 8),
       vectorMatch: Boolean(vectorHit),
       matchCount: matches.length,
       matches,
     };
   }).filter((recommendation) => recommendation.score > 0 || recommendation.descriptionScore > 0)
-    .sort((a, b) => Number(b.vectorMatch) - Number(a.vectorMatch) || b.descriptionScore - a.descriptionScore || b.score - a.score || b.matchCount - a.matchCount);
+    .sort((a, b) => Number(b.vectorMatch) - Number(a.vectorMatch) || b.rankingScore - a.rankingScore || b.score - a.score || b.matchCount - a.matchCount);
   if (!rankedRecommendations.length) return [];
 
   return rankedRecommendations.slice(0, limit);
@@ -693,7 +708,7 @@ export async function loadUserLibrary(userId: string): Promise<Book[]> {
 
   const { data, error } = await client
     .from('user_books')
-    .select('google_books_id, status, rating, liked_themes, disliked_themes, liked_aspects, disliked_aspects, author_preference, review_text, books!inner(google_books_id, title, authors, description, cover_url, categories, wikidata_id, wikidata_description, wikidata_authors, wikidata_genres, publication_date, wikidata_url, subtitle, publisher, published_date_text, published_year, page_count, language_code, print_type, google_average_rating, google_ratings_count, isbn_10, isbn_13, preview_url, info_url, canonical_url, openlibrary_subjects, metadata_updated_at)')
+    .select('google_books_id, status, rating, liked_themes, disliked_themes, liked_aspects, disliked_aspects, author_preference, review_text, books!inner(google_books_id, title, authors, synopsis, synopsis_source, cover_url, categories, wikidata_id, wikidata_description, wikidata_authors, wikidata_genres, publication_date, wikidata_url, subtitle, publisher, published_date_text, published_year, page_count, language_code, print_type, google_average_rating, google_ratings_count, isbn_10, isbn_13, preview_url, info_url, canonical_url, openlibrary_subjects, metadata_updated_at)')
     .eq('user_id', userId)
     .order('added_at', { ascending: false });
 
@@ -715,7 +730,8 @@ export async function loadUserLibrary(userId: string): Promise<Book[]> {
         authorPreference: author_preference ?? null,
         note: review_text ?? undefined,
       } : undefined,
-      description: books.description ?? undefined,
+      description: books.synopsis ?? undefined,
+      synopsisSource: books.synopsis_source ?? undefined,
       thumbnail: books.cover_url ?? undefined,
       categories: books.categories ?? [],
       metadataUpdatedAt: books.metadata_updated_at ?? undefined,

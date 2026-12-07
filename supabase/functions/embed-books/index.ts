@@ -15,9 +15,42 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   });
 }
 
-const handleRequest = withSupabase({ auth: 'user' }, async (request, { supabaseAdmin }) => {
+const handleRequest = withSupabase({ auth: ['user', 'none'] }, async (request, { supabase, supabaseAdmin, authMode }) => {
   try {
-    const body = await request.json() as { book_ids?: unknown };
+    const workerKey = Deno.env.get('SYNOPSIS_WORKER_KEY');
+    const workerAuthorized = authMode === 'none'
+      && Boolean(workerKey)
+      && request.headers.get('apikey') === workerKey;
+    if (authMode !== 'user' && !workerAuthorized) {
+      return jsonResponse({ error: 'Authentication required.' }, 401);
+    }
+    const body = await request.json() as { action?: unknown; book_id?: unknown; description?: unknown; book_ids?: unknown };
+    if (body?.action === 'similar_books') {
+      const id = body.book_id;
+      if (typeof id !== 'string' || !id || id.length > 256) return jsonResponse({ error: 'Invalid book ID.' }, 400);
+      if (authMode !== 'user') return jsonResponse({ error: 'Sign in to search.' }, 403);
+      const catalog = await supabaseAdmin.from('books').select('synopsis,synopsis_hash')
+        .eq('google_books_id', id).maybeSingle();
+      if (catalog.error) throw catalog.error;
+      let vector;
+      if (catalog.data?.synopsis_hash) {
+        const saved = await supabaseAdmin.from('book_description_embeddings').select('embedding')
+          .eq('google_books_id', id).eq('model_name', 'Supabase/gte-small')
+          .eq('description_hash', catalog.data.synopsis_hash).maybeSingle();
+        if (saved.error) throw saved.error;
+        vector = saved.data?.embedding;
+      }
+      if (!vector) {
+        const input = catalog.data?.synopsis ?? (typeof body.description === 'string' ? body.description.trim() : '');
+        if (!input) return jsonResponse({ hits: [] });
+        vector = Array.from(await model.run(input.slice(0, 3200), { mean_pool: true, normalize: true }) as ArrayLike<number>);
+      }
+      const { data, error } = await supabase.rpc('match_books_by_description', {
+        p_query_embedding: vector, p_exclude_book_ids: [id], p_match_count: 40,
+      });
+      if (error) throw error;
+      return jsonResponse({ hits: data });
+    }
     const bookIds = Array.isArray(body.book_ids)
       ? [...new Set(body.book_ids.filter((id): id is string => typeof id === 'string').map((id) => id.trim()).filter(Boolean))]
       : [];
@@ -28,7 +61,7 @@ const handleRequest = withSupabase({ auth: 'user' }, async (request, { supabaseA
 
     const { data: books, error: booksError } = await supabaseAdmin
       .from('books')
-      .select('google_books_id, title, authors, description, wikidata_description')
+      .select('google_books_id, synopsis, synopsis_hash')
       .in('google_books_id', bookIds);
     if (booksError) throw booksError;
 
@@ -50,20 +83,12 @@ const handleRequest = withSupabase({ auth: 'user' }, async (request, { supabaseA
     let unchanged = 0;
 
     for (const book of books ?? []) {
-      const plotDescription = [book.description, book.wikidata_description]
-        .map((value) => value?.trim())
-        .filter((value): value is string => Boolean(value))
-        .filter((value, index, values) => values.indexOf(value) === index)
-        .join('\n\n');
-
-      if (!plotDescription) {
+      const descriptionHash = book.synopsis_hash;
+      if (!book.synopsis || !descriptionHash) {
         skippedNoDescription += 1;
         continue;
       }
-
-      const descriptionText = `${plotDescription.slice(0, 2600)}\n\nTitle: ${book.title}\nAuthors: ${(book.authors ?? []).join(', ')}`;
-      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(descriptionText));
-      const descriptionHash = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+      const descriptionText = book.synopsis.slice(0, 3200);
       const saved = existingById.get(book.google_books_id);
       if (saved?.model_name === 'Supabase/gte-small' && saved.description_hash === descriptionHash) {
         unchanged += 1;

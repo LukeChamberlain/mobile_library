@@ -1,6 +1,14 @@
+import { canonicalIsbn } from './isbn';
 import type { Book, GoogleBooksResponse } from '../types/book';
 
 const GOOGLE_BOOKS_API_KEY = import.meta.env.VITE_GOOGLE_BOOKS_API_KEY;
+
+// Keep brief catalog labels out of plot search. The database uses the same rule.
+function volumeSynopsis(id: string, text?: string): Pick<Book, 'description' | 'synopsisSource'> {
+  const description = text?.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!description || description.split(' ').length < 12) return {};
+  return { description, synopsisSource: `google_books:${id}` };
+}
 
 type SearchCandidate = {
   book: Book;
@@ -12,7 +20,7 @@ type SearchCandidate = {
 const COLLECTION_PATTERN = /\b(?:trilog(?:y|ies)|box(?:ed)?\s*set|boxset|omnibus|collection\s+edition|collection\s+(?:set|bundle)|(?:complete|entire|full)\s+(?:(?:book\s+)?series|collection)|\d+\s*[- ]\s*books?\s+(?:bundle|collection|set)|\d+\s+books?\s+(?:(?:collection|box)\s+)?set|collection\s+\d+\s+books?\s+(?:set|bundle)|series\s+\d+\s+books?\s+(?:collection\s+)?set|collection\s+of\s+(?:\d+\s+)?books?|multi[- ]volume\s+set|books?\s+\d+\s*[-–&]\s*\d+)\b/i;
 const SPECIAL_EDITION_PATTERN = /\b(?:special|collector'?s?|deluxe|anniversary|limited|illustrated|annotated|gift|signed|revised|expanded|definitive|enhanced|autographed)\s+(?:collector'?s?\s+)?edition\b|\b(?:signed|autographed)(?:\s+(?:copy|volume|edition))?\s*$/i;
 
-function isCollectionOrSpecialEdition(title: string, subtitle: string | undefined, seriesTypes: string[]): boolean {
+export function isCollectionOrSpecialEdition(title: string, subtitle: string | undefined, seriesTypes: string[] = []): boolean {
   const text = `${title} ${subtitle ?? ''}`;
   const normalizedSeriesTypes = seriesTypes.map((type) => type.toLowerCase().replace(/[_-]+/g, ' '));
   return COLLECTION_PATTERN.test(text)
@@ -20,7 +28,7 @@ function isCollectionOrSpecialEdition(title: string, subtitle: string | undefine
     || normalizedSeriesTypes.some((type) => /collection|omnibus|box\s*set|bundle/.test(type));
 }
 
-function deduplicateBooks(books: Book[]): Book[] {
+export function deduplicateBooks(books: Book[]): Book[] {
   const seen = new Set<string>();
   return books.filter((book) => {
     const normalizedTitle = book.title.toLocaleLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -66,11 +74,11 @@ function orderSeriesResults(candidates: SearchCandidate[]): Book[] {
   });
 }
 
-export async function searchGoogleBooks(query: string): Promise<{ books: Book[]; resultCount: number }> {
-  return searchGoogleBooksPage(query, 0);
+export async function searchGoogleBooks(query: string, options?: { exactIsbn?: boolean }): Promise<{ books: Book[]; resultCount: number }> {
+  return searchGoogleBooksPage(query, 0, options);
 }
 
-export async function searchGoogleBooksPage(query: string, startIndex: number): Promise<{ books: Book[]; resultCount: number }> {
+export async function searchGoogleBooksPage(query: string, startIndex: number, options?: { exactIsbn?: boolean }): Promise<{ books: Book[]; resultCount: number }> {
   if (!GOOGLE_BOOKS_API_KEY) {
     throw new Error('Add your Google Books API key to .env.local to enable search.');
   }
@@ -86,22 +94,33 @@ export async function searchGoogleBooksPage(query: string, startIndex: number): 
 
   const data = (await response.json()) as GoogleBooksResponse;
   const items = data.items ?? [];
+  const isbnQuery = /^isbn:(.*)$/i.exec(query.trim());
+  const expectedIsbn = canonicalIsbn(isbnQuery?.[1]);
+  const exactIsbnImport = Boolean(isbnQuery && options?.exactIsbn);
   const candidates = items.flatMap(({ id, volumeInfo }, originalIndex): SearchCandidate[] => {
+    const hasMatchingIsbn = Boolean(volumeInfo?.industryIdentifiers?.some(
+      entry => (entry.type === 'ISBN_10' || entry.type === 'ISBN_13') && canonicalIsbn(entry.identifier) === expectedIsbn,
+    ));
+    // Normal search requires an identifier match. Google occasionally omits
+    // identifiers from an otherwise valid ISBN lookup, so an exact import can
+    // trust the first result returned for the ISBN query.
+    if (isbnQuery && (!expectedIsbn || (!hasMatchingIsbn && (!exactIsbnImport || originalIndex !== 0)))) return [];
     const title = volumeInfo?.title?.trim();
     const authors = volumeInfo?.authors?.filter((author) => author.trim());
     const cover = volumeInfo?.imageLinks?.thumbnail ?? volumeInfo?.imageLinks?.smallThumbnail;
     const seriesEntries = volumeInfo?.seriesInfo?.volumeSeries ?? [];
     const bookTypes = seriesEntries.map((series) => series.seriesBookType ?? '');
 
-    if (!title || !authors?.length || !cover || isCollectionOrSpecialEdition(title, volumeInfo?.subtitle, bookTypes)) return [];
+    if (!title || (!exactIsbnImport && !authors?.length) || (!exactIsbnImport && !cover)
+      || isCollectionOrSpecialEdition(title, volumeInfo?.subtitle, bookTypes)) return [];
 
     return [{
       book: {
         id,
         title,
-        authors,
-        description: volumeInfo?.description,
-        thumbnail: cover.replace('http://', 'https://'),
+        authors: authors ?? [],
+        ...volumeSynopsis(id, volumeInfo?.description),
+        thumbnail: cover?.replace('http://', 'https://'),
         categories: volumeInfo?.categories ?? [],
         googleBooks: {
           subtitle: volumeInfo?.subtitle,
@@ -143,7 +162,7 @@ export async function getGoogleBookById(id: string): Promise<Book | null> {
   };
   const info = volume.volumeInfo;
   const title = info?.title?.trim();
-  if (!title) return null;
+  if (!title || volume.id !== id) return null;
   if (!info) return null;
   const authors = (info.authors ?? []).filter((author) => author.trim());
   const identifiers = (info.industryIdentifiers ?? []).flatMap(({ type, identifier }) =>
@@ -151,10 +170,10 @@ export async function getGoogleBookById(id: string): Promise<Book | null> {
   const cover = info.imageLinks?.thumbnail ?? info.imageLinks?.smallThumbnail;
 
   return {
-    id: volume.id ?? id,
+    id,
     title,
     authors,
-    description: info.description,
+    ...volumeSynopsis(id, info.description),
     thumbnail: cover?.replace('http://', 'https://'),
     categories: info.categories ?? [],
     googleBooks: {

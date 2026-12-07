@@ -6,6 +6,7 @@ export type Book = {
   rating?: number;
   review?: BookReview;
   description?: string;
+  synopsisSource?: string;
   thumbnail?: string;
   categories?: string[];
   wikidata?: WikidataBookDetails;

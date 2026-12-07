@@ -3,7 +3,6 @@ import type { Book, ReadingStatus } from '../../types/book';
 import type { CustomShelf } from '../../services/shelves';
 import type { UserProfile } from '../../services/profile';
 import { IsbnFileImport } from './IsbnFileImport';
-import { CatalogEmbeddings } from './CatalogEmbeddings';
 import { BookReviewForm } from './BookReviewForm';
 
 type ProfilePageProps = {
@@ -214,7 +213,6 @@ export function ProfilePage({
       </section>
 
       <IsbnFileImport userId={userId} />
-      <CatalogEmbeddings key={userId} />
 
       <div className="profile-layout">
         <aside className="profile-sidebar">
@@ -241,13 +239,6 @@ export function ProfilePage({
             </form>
           </section>
 
-          <section className="profile-recommendation-card">
-            <span className="recommendation-star">✦</span>
-            <p className="eyebrow">THE BLUE RIBBON DIFFERENCE</p>
-            <h2>Recommendations shaped by your taste.</h2>
-            <p>Tell us which themes, authors, and story details you like. You can skip the written note and just tap a few choices.</p>
-            <button className="text-button" onClick={onBack}>Find a book →</button>
-          </section>
         </aside>
 
         <div className="profile-main-column">
