@@ -9,7 +9,6 @@ export type Book = {
   synopsisSource?: string;
   thumbnail?: string;
   categories?: string[];
-  wikidata?: WikidataBookDetails;
   googleBooks?: GoogleBookMetadata;
   metadataUpdatedAt?: string;
 };
@@ -42,17 +41,6 @@ export type GoogleBookMetadata = {
 
 export type ReadingStatus = 'want_to_read' | 'reading' | 'read' | 'did_not_finish';
 export type BookShelfStatus = ReadingStatus | 'custom';
-
-export type WikidataBookDetails = {
-  id: string;
-  title: string;
-  description?: string;
-  authors: string[];
-  genres: string[];
-  publicationDate?: string;
-  entityUrl: string;
-  wikipediaTitle?: string;
-};
 
 export type GoogleBooksResponse = {
   totalItems?: number;

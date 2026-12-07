@@ -50,6 +50,17 @@ export async function updateProfileInfo(name: string, bio: string): Promise<void
   if (error) throw error;
 }
 
+export async function completeEntryQuiz(): Promise<void> {
+  if (!supabase) throw new Error('Supabase is not configured.');
+  const { error } = await supabase.auth.updateUser({
+    data: {
+      blue_ribbon_entry_quiz_complete: true,
+      blue_ribbon_entry_quiz_completed_at: new Date().toISOString(),
+    },
+  });
+  if (error) throw error;
+}
+
 function stringValue(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }

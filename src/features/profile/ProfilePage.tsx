@@ -7,6 +7,7 @@ import { BookReviewForm } from './BookReviewForm';
 
 type ProfilePageProps = {
   userId: string;
+  canImportIsbns: boolean;
   profile: UserProfile;
   books: Book[];
   shelves: CustomShelf[];
@@ -114,6 +115,7 @@ function AddBookToShelf({ shelf, books, onAdd }: { shelf: CustomShelf; books: Bo
 
 export function ProfilePage({
   userId,
+  canImportIsbns,
   profile,
   books,
   shelves,
@@ -196,23 +198,27 @@ export function ProfilePage({
         </div>
       </header>
 
-      <section className="profile-enrichment-note" aria-labelledby="enrichment-title">
-        <div>
-          <p className="eyebrow">LIBRARY CARE</p>
-          <h2 id="enrichment-title">Fill in your saved book details</h2>
-          <p>Check older books for page counts, publication details, subjects, genres, and plot summaries.</p>
-          {enrichmentProgress && <p className="enrichment-progress" role="status">
-            {enrichingLibrary
-              ? `Checked ${enrichmentProgress.completed} of ${enrichmentProgress.total} books${enrichmentProgress.failed ? ` · ${enrichmentProgress.failed} need another try` : ''}`
-              : `Finished ${enrichmentProgress.completed} books${enrichmentProgress.failed ? ` · ${enrichmentProgress.failed} could not be enriched` : ' · all available details saved'}`}
-          </p>}
+      {canImportIsbns && <details className="profile-tools">
+        <summary>Library tools <span>Import ISBNs or fill in missing book details</span></summary>
+        <div className="profile-tools-content">
+          <section className="profile-enrichment-note" aria-labelledby="enrichment-title">
+            <div>
+              <p className="eyebrow">LIBRARY CARE</p>
+              <h2 id="enrichment-title">Fill in saved book details</h2>
+              <p>Check older books for page counts, subjects, genres, and plot summaries.</p>
+              {enrichmentProgress && <p className="enrichment-progress" role="status">
+                {enrichingLibrary
+                  ? `Checked ${enrichmentProgress.completed} of ${enrichmentProgress.total} books${enrichmentProgress.failed ? ` · ${enrichmentProgress.failed} need another try` : ''}`
+                  : `Finished ${enrichmentProgress.completed} books${enrichmentProgress.failed ? ` · ${enrichmentProgress.failed} could not be enriched` : ' · all available details saved'}`}
+              </p>}
+            </div>
+            <button className="small-button enrichment-button" type="button" onClick={onEnrichLibrary} disabled={enrichingLibrary || loading || books.length === 0}>
+              {enrichingLibrary ? 'Checking books…' : 'Fill in details'}
+            </button>
+          </section>
+          <IsbnFileImport userId={userId} />
         </div>
-        <button className="small-button enrichment-button" type="button" onClick={onEnrichLibrary} disabled={enrichingLibrary || loading || books.length === 0}>
-          {enrichingLibrary ? 'Checking books…' : 'Enrich up to 20 books'}
-        </button>
-      </section>
-
-      <IsbnFileImport userId={userId} />
+      </details>}
 
       <div className="profile-layout">
         <aside className="profile-sidebar">

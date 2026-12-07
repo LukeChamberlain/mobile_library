@@ -24,7 +24,15 @@ const handleRequest = withSupabase({ auth: ['user', 'none'] }, async (request, {
     if (authMode !== 'user' && !workerAuthorized) {
       return jsonResponse({ error: 'Authentication required.' }, 401);
     }
-    const body = await request.json() as { action?: unknown; book_id?: unknown; description?: unknown; book_ids?: unknown };
+    const body = await request.json() as {
+      action?: unknown;
+      book_id?: unknown;
+      description?: unknown;
+      book_ids?: unknown;
+      query?: unknown;
+      match_count?: unknown;
+      exclude_book_ids?: unknown;
+    };
     if (body?.action === 'similar_books') {
       const id = body.book_id;
       if (typeof id !== 'string' || !id || id.length > 256) return jsonResponse({ error: 'Invalid book ID.' }, 400);
@@ -47,6 +55,26 @@ const handleRequest = withSupabase({ auth: ['user', 'none'] }, async (request, {
       }
       const { data, error } = await supabase.rpc('match_books_by_description', {
         p_query_embedding: vector, p_exclude_book_ids: [id], p_match_count: 40,
+      });
+      if (error) throw error;
+      return jsonResponse({ hits: data });
+    }
+    if (body?.action === 'semantic_search') {
+      if (authMode !== 'user') return jsonResponse({ error: 'Sign in to search.' }, 403);
+      const query = typeof body.query === 'string' ? body.query.trim() : '';
+      if (!query || query.length > 3200) return jsonResponse({ error: 'Enter a search description under 3,200 characters.' }, 400);
+      const requestedCount = typeof body.match_count === 'number' && Number.isFinite(body.match_count)
+        ? Math.floor(body.match_count)
+        : 24;
+      const excludeBookIds = Array.isArray(body.exclude_book_ids)
+        ? [...new Set(body.exclude_book_ids.filter((id): id is string => typeof id === 'string').map((id) => id.trim()).filter(Boolean))]
+        : [];
+      const modelOutput = await model.run(`Find books matching this reader request: ${query}`, { mean_pool: true, normalize: true });
+      const vector = Array.from(modelOutput as ArrayLike<number>);
+      const { data, error } = await supabase.rpc('match_books_by_description', {
+        p_query_embedding: vector,
+        p_exclude_book_ids: excludeBookIds,
+        p_match_count: Math.min(Math.max(requestedCount, 1), 50),
       });
       if (error) throw error;
       return jsonResponse({ hits: data });

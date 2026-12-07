@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Book, BookReview } from '../../types/book';
 
-const THEMES = [
+export const THEMES = [
   'found family', 'friendship', 'survival', 'revenge', 'justice', 'identity', 'power', 'freedom',
   'love', 'grief', 'war', 'hope', 'redemption', 'coming of age', 'political intrigue', 'prejudice',
   'sacrifice', 'ambition', 'forgiveness', 'good vs. evil', 'belonging', 'resilience',
 ];
 
-const LIKED_ASPECTS = [
+export const LIKED_ASPECTS = [
   'memorable characters', 'character growth', 'world-building', 'beautiful writing', 'fast pace',
   'slow burn', 'plot twists', 'emotional moments', 'humor', 'romance', 'action', 'mystery',
   'complex ideas', 'multiple perspectives', 'strong ending',

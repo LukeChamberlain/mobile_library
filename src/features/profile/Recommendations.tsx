@@ -40,12 +40,43 @@ export function Recommendations({ userId, books, libraryLoading, onOpenBook, onA
       .catch((cause: unknown) => { if (active) setError(cause instanceof Error ? cause.message : 'Could not load recommendations.'); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [books, libraryLoading, refreshRequest, userId]);
+  }, [libraryLoading, refreshRequest, userId]);
 
   async function addBook(book: Book) {
     setAddingId(book.id);
-    try { await onAddToWantToRead(book); }
-    finally { setAddingId(null); }
+    const currentItems = items;
+    const currentItemIds = currentItems.map((item) => item.book.id);
+    try {
+      try {
+        await onAddToWantToRead(book);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Could not save this recommendation. Try again.');
+        return;
+      }
+      setItems((current) => current.filter((item) => item.book.id !== book.id));
+
+      // Keep the remaining seven visible and fetch only one new match. Include
+      // the saved book in the temporary library so it cannot be recommended
+      // straight back to the user during this request.
+      const libraryWithSavedBook = books.some((item) => item.id === book.id)
+        ? books
+        : [...books, { ...book, status: 'want_to_read' as const }];
+      try {
+        const replacements = await loadRecommendations(
+          libraryWithSavedBook,
+          1,
+          [...seenBookIds.current, ...currentItemIds],
+        );
+        if (replacements.length) {
+          seenBookIds.current.add(replacements[0].book.id);
+          setItems((current) => [...current, replacements[0]].slice(-8));
+        }
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'The replacement recommendation could not load.');
+      }
+    } finally {
+      setAddingId(null);
+    }
   }
 
   const hasRatings = books.some((book) => (book.rating ?? 0) >= 4);

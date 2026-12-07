@@ -3,6 +3,7 @@ import { AuthView } from "./features/auth/AuthView";
 import { BookOverview } from "./features/books/BookOverview";
 import { BookSearchForm } from "./features/books/BookSearchForm";
 import { BookSection } from "./features/books/BookSection";
+import { EntryQuiz, type EntryQuizAnswer } from "./features/onboarding/EntryQuiz";
 import { ProfileBadge } from "./features/profile/ProfileBadge";
 import { ProfilePage } from "./features/profile/ProfilePage";
 import { Recommendations } from "./features/profile/Recommendations";
@@ -13,13 +14,14 @@ import { searchBooks, type SearchGroup } from "./services/bookSearch";
 import {
   addBookToLibrary,
   enrichSavedBook,
+  isIsbnImportAdmin,
   loadUserLibrary,
   removeBookFromLibrary,
   saveBookReview,
   updateBookRating,
   updateBookStatus,
 } from "./services/library";
-import { getUserProfile, updateProfileInfo, uploadPendingAvatarFor, uploadProfilePhoto } from "./services/profile";
+import { completeEntryQuiz, getUserProfile, updateProfileInfo, uploadPendingAvatarFor, uploadProfilePhoto } from "./services/profile";
 import {
   addBookToCustomShelf,
   createCustomShelf,
@@ -28,8 +30,13 @@ import {
   removeBookFromCustomShelf,
   type CustomShelf,
 } from "./services/shelves";
-import { findWikidataDetails } from "./services/wikidata";
-import type { Book, BookReview, ReadingStatus, WikidataBookDetails } from "./types/book";
+import type { Book, BookReview, ReadingStatus } from "./types/book";
+
+type BrowserViewState = {
+  blueRibbonApp: true;
+  view: "home" | "profile" | "overview";
+  book?: Book;
+};
 
 function getErrorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -55,11 +62,10 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [showAuthAfterSignup, setShowAuthAfterSignup] = useState(false);
+  const [entryQuizComplete, setEntryQuizComplete] = useState(false);
+  const [savingEntryQuiz, setSavingEntryQuiz] = useState(false);
+  const [canImportIsbns, setCanImportIsbns] = useState(false);
   const [selectedBook, setSelectedBook] = useState<Book | null>(null);
-  const [wikidataDetails, setWikidataDetails] =
-    useState<WikidataBookDetails | null>(null);
-  const [detailsLoading, setDetailsLoading] = useState(false);
-  const [detailsError, setDetailsError] = useState("");
   const [savingBook, setSavingBook] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [customShelves, setCustomShelves] = useState<CustomShelf[]>([]);
@@ -71,6 +77,84 @@ export default function App() {
   const [enrichmentProgress, setEnrichmentProgress] = useState<{ completed: number; total: number; failed: number } | null>(null);
   const pendingAvatarUpload = useRef(false);
   const returnToProfile = useRef(false);
+  const browserHistoryReady = useRef(false);
+
+  function setHomeView(clearSearch = false) {
+    returnToProfile.current = false;
+    setShowProfile(false);
+    setSelectedBook(null);
+    if (clearSearch) {
+      setQuery("");
+      setResults([]);
+      searchRequest.current++;
+      setLoading(false);
+      setHasSearched(false);
+    }
+    setMessage("");
+    setProfileNotice("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function pushBrowserView(view: BrowserViewState["view"], book?: Book) {
+    if (!browserHistoryReady.current) return;
+    const current = window.history.state as Partial<BrowserViewState> | null;
+    if (current?.blueRibbonApp && current.view === view && (!book || current.book?.id === book.id)) return;
+    window.history.pushState({ blueRibbonApp: true, view, ...(book ? { book } : {}) } satisfies BrowserViewState, "", window.location.href);
+  }
+
+  function goBackInApp() {
+    const current = window.history.state as Partial<BrowserViewState> | null;
+    if (current?.blueRibbonApp) window.history.back();
+    else setHomeView();
+  }
+
+  useEffect(() => {
+    const current = window.history.state as Partial<BrowserViewState> | null;
+    if (!current?.blueRibbonApp) {
+      window.history.replaceState({ blueRibbonApp: true, view: "home" } satisfies BrowserViewState, "", window.location.href);
+    }
+    browserHistoryReady.current = true;
+
+    function handlePopState(event: PopStateEvent) {
+      const state = event.state as Partial<BrowserViewState> | null;
+      if (!state?.blueRibbonApp) return;
+      if (state.view === "home") {
+        setHomeView();
+        return;
+      }
+      if (state.view === "profile") {
+        returnToProfile.current = false;
+        setSelectedBook(null);
+        setShowProfile(true);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      if (state.view === "overview" && state.book) {
+        returnToProfile.current = false;
+        setShowProfile(false);
+        void handleSelectBook(state.book, true);
+      }
+    }
+
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  useEffect(() => {
+    setEntryQuizComplete(Boolean(session?.user.user_metadata?.blue_ribbon_entry_quiz_complete));
+  }, [session?.user.id]);
+
+  useEffect(() => {
+    if (!session?.user.id) {
+      setCanImportIsbns(false);
+      return;
+    }
+    let active = true;
+    void isIsbnImportAdmin().then((allowed) => {
+      if (active) setCanImportIsbns(allowed);
+    });
+    return () => { active = false; };
+  }, [session?.user.id]);
 
   useEffect(() => {
     if (!session?.user.id) return;
@@ -206,6 +290,35 @@ export default function App() {
     }
   }
 
+  async function handleEntryQuizComplete(answers: EntryQuizAnswer[]) {
+    if (!session || savingEntryQuiz) return;
+    setSavingEntryQuiz(true);
+    try {
+      for (const answer of answers) {
+        const existing = library.find((book) => book.id === answer.book.id);
+        if (existing) {
+          await updateBookStatus(session.user.id, answer.book.id, 'read');
+        } else {
+          await addBookToLibrary(session.user.id, answer.book, 'read');
+        }
+        await updateBookRating(session.user.id, answer.book.id, 5);
+        await saveBookReview(session.user.id, answer.book.id, answer.review);
+      }
+      setLibrary(await loadUserLibrary(session.user.id));
+      await completeEntryQuiz();
+      setEntryQuizComplete(true);
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : 'Could not save your favorite books. Try again.');
+    } finally {
+      setSavingEntryQuiz(false);
+    }
+  }
+
+  async function handleSkipEntryQuiz() {
+    await completeEntryQuiz();
+    setEntryQuizComplete(true);
+  }
+
   async function handleCreateShelf(name: string, description: string) {
     if (!session) return;
     await createCustomShelf(session.user.id, name, description);
@@ -291,33 +404,24 @@ export default function App() {
     };
   }, [session?.user.id]);
 
-  const overviewRequest = useRef(0);
-  async function handleSelectBook(book: Book) {
-    const request = ++overviewRequest.current;
+  async function handleSelectBook(book: Book, fromBrowserHistory = false) {
+    if (!fromBrowserHistory) pushBrowserView("overview", book);
     setSelectedBook(book);
-    setWikidataDetails(null);
-    setDetailsError("");
     setMessage("");
-
-    setDetailsLoading(true);
-    const details = await getBookMetadata(book);
-    if (request !== overviewRequest.current) return;
-    setWikidataDetails(details ?? null);
-    setDetailsLoading(false);
   }
 
-  async function handleAddBook(book: Book, details?: WikidataBookDetails) {
+  async function handleAddBook(book: Book) {
     if (!session || library.some((savedBook) => savedBook.id === book.id))
       return;
     setSavingBook(true);
     setLibrary((current) =>
       current.some((savedBook) => savedBook.id === book.id)
         ? current
-        : [...current, { ...book, wikidata: details }],
+        : [...current, book],
     );
     setMessage("");
     try {
-      await addBookToLibrary(session.user.id, book, details);
+      await addBookToLibrary(session.user.id, book);
     } catch (error) {
       setLibrary((current) =>
         current.filter((savedBook) => savedBook.id !== book.id),
@@ -332,17 +436,10 @@ export default function App() {
     }
   }
 
-  async function getBookMetadata(book: Book): Promise<WikidataBookDetails | undefined> {
-    try {
-      return (await findWikidataDetails(book)) ?? undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
   async function handleAssignSearchBook(
     book: Book,
     target: { type: "status"; status: ReadingStatus } | { type: "custom"; shelfId: string },
+    throwOnError = false,
   ) {
     if (!session || assigningBookId) return;
     setAssigningBookId(book.id);
@@ -362,10 +459,7 @@ export default function App() {
           await updateBookStatus(session.user.id, book.id, target.status);
         } else {
           currentStep = "saving the book to your library";
-          const details = await getBookMetadata(book);
-          const enrichedBook = { ...book, wikidata: details };
-          setLibrary((current) => current.map((item) => item.id === book.id ? { ...item, wikidata: details } : item));
-          await addBookToLibrary(session.user.id, enrichedBook, details, target.status);
+          await addBookToLibrary(session.user.id, book, target.status);
         }
         try {
           await refreshCustomShelves();
@@ -380,10 +474,7 @@ export default function App() {
           setLibrary((current) => [...current, { ...book, status: "want_to_read" }]);
           try {
             currentStep = "saving the book to your library";
-            const details = await getBookMetadata(book);
-            const enrichedBook = { ...book, wikidata: details };
-            setLibrary((current) => current.map((item) => item.id === book.id ? { ...item, wikidata: details } : item));
-            await addBookToLibrary(session.user.id, enrichedBook, details, "want_to_read");
+            await addBookToLibrary(session.user.id, book, "want_to_read");
             librarySaved = true;
           } catch (error) {
             setLibrary(previousLibrary);
@@ -408,6 +499,7 @@ export default function App() {
         setLibrary(previousLibrary);
       }
       setMessage(`Could not complete ${currentStep}. ${getErrorMessage(error)}`);
+      if (throwOnError) throw error;
     } finally {
       setAssigningBookId(null);
     }
@@ -515,17 +607,8 @@ export default function App() {
 
   function handleGoHome(event: MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
-    returnToProfile.current = false;
-    setShowProfile(false);
-    setSelectedBook(null);
-    setQuery("");
-    setResults([]);
-    searchRequest.current++;
-    setLoading(false);
-    setHasSearched(false);
-    setMessage("");
-    setProfileNotice("");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    pushBrowserView("home");
+    setHomeView(true);
   }
 
   if (checkingSession) {
@@ -547,6 +630,10 @@ export default function App() {
     );
   }
 
+  if (!entryQuizComplete) {
+    return <EntryQuiz busy={savingEntryQuiz} onComplete={handleEntryQuizComplete} onSkip={handleSkipEntryQuiz} />;
+  }
+
   return (
     <main className="page-shell">
       <header className="topbar">
@@ -557,7 +644,7 @@ export default function App() {
           Blue Ribbon
         </a>
         <div className="account-actions">
-          <button className="profile-trigger" type="button" aria-label="Open your profile and reading shelves" onClick={() => { returnToProfile.current = false; setProfileNotice(""); setShowProfile(true); }}>
+          <button className="profile-trigger" type="button" aria-label="Open your profile and reading shelves" onClick={() => { pushBrowserView("profile"); returnToProfile.current = false; setProfileNotice(""); setShowProfile(true); }}>
             <ProfileBadge profile={getUserProfile(session.user)} />
           </button>
           <button
@@ -572,6 +659,7 @@ export default function App() {
       {showProfile ? (
         <ProfilePage
           userId={session.user.id}
+          canImportIsbns={canImportIsbns}
           profile={getUserProfile(session.user)}
           books={library}
           shelves={customShelves}
@@ -591,7 +679,7 @@ export default function App() {
           onDeleteShelf={(id) => void handleDeleteShelf(id)}
           onAddBookToShelf={(shelfId, bookId) => void handleAddBookToShelf(shelfId, bookId)}
           onRemoveBookFromShelf={(shelfId, bookId) => void handleRemoveBookFromShelf(shelfId, bookId)}
-          onBack={() => setShowProfile(false)}
+          onBack={goBackInApp}
         />
       ) : selectedBook ? (
         <BookOverview
@@ -601,33 +689,23 @@ export default function App() {
             return status && status !== 'custom' ? status : null;
           })()}
           customShelves={customShelves.filter((shelf) => shelf.books.some((book) => book.id === selectedBook.id)).map((shelf) => shelf.name)}
-          details={wikidataDetails}
-          loading={detailsLoading}
           saved={library.some((book) => book.id === selectedBook.id)}
           saving={savingBook || libraryLoading}
-          error={detailsError || message}
+          error={message}
           onBack={() => {
-            setSelectedBook(null);
-            setWikidataDetails(null);
-            setDetailsError("");
-            setMessage("");
-            if (returnToProfile.current) {
-              returnToProfile.current = false;
-              setShowProfile(true);
-            }
+            goBackInApp();
           }}
           onSave={() =>
-            void handleAddBook(selectedBook, wikidataDetails ?? undefined)
+            void handleAddBook(selectedBook)
           }
         />
       ) : (
         <>
           <section className={`intro home-hero${hasSearched ? " is-compact" : ""}`} id="top">
             <div className="home-hero-copy">
-              <p className="eyebrow"><span>BLUE RIBBON READING CLUB</span><span>VOL. 01 · BOOKS</span></p>
               <h1>Find your next <em>favorite.</em></h1>
               <p className="subtitle">
-                A little corner for keeping the books you love—and finding the ones you haven’t met yet.
+                Search by title or author.
               </p>
               <BookSearchForm
                 query={query}
@@ -640,16 +718,7 @@ export default function App() {
                   {message}
                 </p>
               )}
-              <p className="hero-footnote"><span aria-hidden="true">↗</span> Start with a title, an author, or a hunch.</p>
             </div>
-            <aside className="hero-note" aria-hidden="true">
-              <span className="hero-note-kicker">A NOTE TO READERS</span>
-              <span className="hero-note-mark"><img src="/blue-ribbon-mark.png" alt="" /></span>
-              <p className="hero-note-script">There’s a book<br />for that feeling.</p>
-              <span className="hero-note-rule" />
-              <span className="hero-note-small">keep looking · keep reading</span>
-              <span className="hero-note-number">01</span>
-            </aside>
           </section>
 
           {results.map(group => (
@@ -671,7 +740,7 @@ export default function App() {
             books={library}
             libraryLoading={libraryLoading}
             onOpenBook={(book) => void handleSelectBook(book)}
-            onAddToWantToRead={(book) => handleAssignSearchBook(book, { type: 'status', status: 'want_to_read' })}
+            onAddToWantToRead={(book) => handleAssignSearchBook(book, { type: 'status', status: 'want_to_read' }, true)}
           />
         </>
       )}
