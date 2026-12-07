@@ -75,11 +75,13 @@ function ChoiceGroup({
 export function BookReviewForm({
   book,
   onSave,
+  openByDefault = false,
 }: {
   book: Book;
   onSave: (bookId: string, review: BookReview) => Promise<void>;
+  openByDefault?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(openByDefault);
   const [review, setReview] = useState<BookReview>(book.review ?? EMPTY_REVIEW);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');

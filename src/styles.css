@@ -636,6 +636,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .recommendation-book-actions { grid-column: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .recommendation-book-actions .text-button { font-size: 12px; }
 .recommendation-book-actions .small-button { padding: 7px 9px; font-size: 10px; }
+.recommendation-review { grid-column: 1 / -1; min-width: 0; }
+.recommendation-review .book-review { width: 100%; }
 .book-rating-control { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-width: 0; margin-top: 6px; }
 .book-rating-control > span { color: var(--muted); font-size: 10px; white-space: nowrap; }
 .book-rating-control > div { display: inline-flex; align-items: center; flex: 0 0 auto; gap: 2px; }

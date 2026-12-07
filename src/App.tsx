@@ -740,7 +740,10 @@ export default function App() {
             books={library}
             libraryLoading={libraryLoading}
             onOpenBook={(book) => void handleSelectBook(book)}
-            onAddToWantToRead={(book) => handleAssignSearchBook(book, { type: 'status', status: 'want_to_read' }, true)}
+            customShelves={customShelves}
+            assigningBookId={assigningBookId}
+            onAssignToShelf={handleAssignSearchBook}
+            onSaveReview={handleSaveBookReview}
           />
         </>
       )}

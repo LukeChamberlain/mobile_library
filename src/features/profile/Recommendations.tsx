@@ -1,20 +1,95 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Book } from '../../types/book';
+import type { Book, ReadingStatus } from '../../types/book';
+import type { CustomShelf } from '../../services/shelves';
 import { loadRecommendations, type BookRecommendation } from '../../services/library';
+import { BookReviewForm } from './BookReviewForm';
 
 type RecommendationsProps = {
   userId: string;
   books: Book[];
   libraryLoading: boolean;
   onOpenBook: (book: Book) => void;
-  onAddToWantToRead: (book: Book) => Promise<void>;
+  customShelves: CustomShelf[];
+  assigningBookId: string | null;
+  onAssignToShelf: (book: Book, target: { type: 'status'; status: ReadingStatus } | { type: 'custom'; shelfId: string }, throwOnError?: boolean) => Promise<void>;
+  onSaveReview: (bookId: string, review: NonNullable<Book['review']>) => Promise<void>;
 };
 
-export function Recommendations({ userId, books, libraryLoading, onOpenBook, onAddToWantToRead }: RecommendationsProps) {
+const READING_SHELVES: Array<{ id: ReadingStatus; label: string }> = [
+  { id: 'want_to_read', label: 'Want to read' },
+  { id: 'reading', label: 'Currently reading' },
+  { id: 'read', label: 'Read' },
+  { id: 'did_not_finish', label: 'Did not finish' },
+];
+
+function getCurrentShelves(book: Book, library: Book[], customShelves: CustomShelf[]): string[] {
+  const savedBook = library.find((item) => item.id === book.id);
+  return [
+    ...(savedBook && savedBook.status !== 'custom'
+      ? [READING_SHELVES.find((shelf) => shelf.id === (savedBook.status ?? 'want_to_read'))?.label ?? 'Want to read']
+      : []),
+    ...customShelves.filter((shelf) => shelf.books.some((shelfBook) => shelfBook.id === book.id)).map((shelf) => shelf.name),
+  ];
+}
+
+function RecommendationShelfPicker({
+  book,
+  library,
+  customShelves,
+  disabled,
+  onAssign,
+}: {
+  book: Book;
+  library: Book[];
+  customShelves: CustomShelf[];
+  disabled: boolean;
+  onAssign: RecommendationsProps['onAssignToShelf'];
+}) {
+  const [busy, setBusy] = useState(false);
+  const [selectedValue, setSelectedValue] = useState('');
+  const shelves = getCurrentShelves(book, library, customShelves);
+  const summary = shelves.length ? `On: ${shelves.join(' · ')}` : 'Choose a shelf…';
+
+  async function choose(value: string) {
+    if (!value) return;
+    setSelectedValue(value);
+    setBusy(true);
+    try {
+      if (value.startsWith('status:')) {
+        await onAssign(book, { type: 'status', status: value.slice(7) as ReadingStatus }, true);
+      } else if (value.startsWith('custom:')) {
+        await onAssign(book, { type: 'custom', shelfId: value.slice(7) }, true);
+      }
+    } finally {
+      setBusy(false);
+      setSelectedValue('');
+    }
+  }
+
+  return <select
+    className="result-shelf-picker recommendation-shelf-picker"
+    aria-label={`${book.title}: ${shelves.length ? `currently on ${shelves.join(', ')}` : 'not on a shelf yet'}. Choose a shelf.`}
+    title={shelves.length ? `Currently on: ${shelves.join(', ')}` : 'Not on a shelf yet'}
+    value={selectedValue}
+    disabled={disabled || busy}
+    onChange={(event) => void choose(event.target.value)}
+  >
+    <option value="" disabled>{busy ? 'Adding…' : summary}</option>
+    <optgroup label="Reading shelves">
+      {READING_SHELVES.map((shelf) => <option key={shelf.id} value={`status:${shelf.id}`}>{shelf.label}</option>)}
+    </optgroup>
+    {customShelves.length > 0 && <optgroup label="My custom shelves">
+      {customShelves.map((shelf) => <option key={shelf.id} value={`custom:${shelf.id}`}>{shelf.name}</option>)}
+    </optgroup>}
+  </select>;
+}
+
+export function Recommendations({ userId, books, libraryLoading, onOpenBook, customShelves, assigningBookId, onAssignToShelf, onSaveReview }: RecommendationsProps) {
   const [items, setItems] = useState<BookRecommendation[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [addingId, setAddingId] = useState<string | null>(null);
+  const [reviewingId, setReviewingId] = useState<string | null>(null);
   const [refreshRequest, setRefreshRequest] = useState(0);
   const seenBookIds = useRef<Set<string>>(new Set());
 
@@ -42,15 +117,23 @@ export function Recommendations({ userId, books, libraryLoading, onOpenBook, onA
     return () => { active = false; };
   }, [libraryLoading, refreshRequest, userId]);
 
-  async function addBook(book: Book) {
+  async function addBook(book: Book, target: { type: 'status'; status: ReadingStatus } | { type: 'custom'; shelfId: string }) {
     setAddingId(book.id);
     const currentItems = items;
     const currentItemIds = currentItems.map((item) => item.book.id);
     try {
       try {
-        await onAddToWantToRead(book);
+        await onAssignToShelf(book, target, true);
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : 'Could not save this recommendation. Try again.');
+        return;
+      }
+
+      // Keep a book marked Read visible so its review can be completed right
+      // from this list. Other shelf choices keep the existing one-for-one
+      // replacement behavior.
+      if (target.type === 'status' && target.status === 'read') {
+        setReviewingId(book.id);
         return;
       }
       setItems((current) => current.filter((item) => item.book.id !== book.id));
@@ -76,6 +159,27 @@ export function Recommendations({ userId, books, libraryLoading, onOpenBook, onA
       }
     } finally {
       setAddingId(null);
+    }
+  }
+
+  async function saveReview(bookId: string, review: NonNullable<Book['review']>) {
+    await onSaveReview(bookId, review);
+    setReviewingId(null);
+    const itemIds = items.map((item) => item.book.id);
+    setItems((current) => current.filter((item) => item.book.id !== bookId));
+    try {
+      const savedBook = books.find((book) => book.id === bookId);
+      const replacements = await loadRecommendations(
+        savedBook ? [...books.filter((book) => book.id !== bookId), { ...savedBook, status: 'read' as const, review }] : books,
+        1,
+        [...seenBookIds.current, ...itemIds],
+      );
+      if (replacements.length) {
+        seenBookIds.current.add(replacements[0].book.id);
+        setItems((current) => [...current, replacements[0]].slice(-8));
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'The replacement recommendation could not load.');
     }
   }
 
@@ -113,8 +217,19 @@ export function Recommendations({ userId, books, libraryLoading, onOpenBook, onA
               </div>
               <div className="recommendation-book-actions">
                 <button className="text-button" type="button" onClick={() => onOpenBook(book)}>Overview</button>
-                <button className="small-button" type="button" disabled={addingId === book.id} onClick={() => void addBook(book)}>{addingId === book.id ? 'Adding…' : 'Want to read'}</button>
+                <RecommendationShelfPicker
+                  book={book}
+                  library={books}
+                  customShelves={customShelves}
+                  disabled={addingId === book.id || assigningBookId !== null}
+                  onAssign={async (selectedBook, target) => addBook(selectedBook, target)}
+                />
               </div>
+              {reviewingId === book.id && <div className="recommendation-review"><BookReviewForm
+                book={books.find((savedBook) => savedBook.id === book.id) ?? { ...book, status: 'read' }}
+                onSave={saveReview}
+                openByDefault
+              /></div>}
             </article>)}</div>}
   </section>;
 }
