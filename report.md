@@ -177,7 +177,7 @@ flowchart LR
 
 ## Demo video or GIF
 
-**Add the demo video or GIF link before submitting the final project.**
+[Watch the Blue Ribbon demo](./demo.mov)
 
 ## What I learned
 

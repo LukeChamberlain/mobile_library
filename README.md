@@ -21,4 +21,4 @@
 | 12/5/2026   |             added some more books to the data set so that the recommendations are better              |     1 |
 | 12/6/2026   |                      worked on the design read me for the overall final project                       |   1.5 |
 | 12/7/2026   |                    implemented suggestions from the people I had review my project                    |     2 |
-| Total Hours |
+| Total Hours |                                                                                                       |  34.5 |
