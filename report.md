@@ -143,41 +143,41 @@ flowchart LR
 
 ## Daily goals through the December 16, 2026 deadline
 
-| Date | Goal |
-| --- | --- |
-| Wed, Nov 18 | Define the project scope, MVP, and initial system and data diagrams. |
-| Thu, Nov 19 | Review the app flow and list gaps in the MVP. |
-| Fri, Nov 20 | Confirm the Supabase schema and apply the book-library migrations. |
-| Sat, Nov 21 | Test searches and record incomplete results or metadata matches. |
-| Sun, Nov 22 | Review notes and adjust the remaining work to the course schedule. |
-| Mon, Nov 23 | Improve the search-to-overview flow and back navigation. |
-| Tue, Nov 24 | Improve loading, no-match, and error states. |
-| Wed, Nov 25 | Verify saving, loading, and removing books for signed-in users. |
-| Thu, Nov 26 | Finalize reading status and rating behavior. |
-| Fri, Nov 27 | Add and refine rating controls. |
+| Date        | Goal                                                                     |
+| ----------- | ------------------------------------------------------------------------ |
+| Wed, Nov 18 | Define the project scope, MVP, and initial system and data diagrams.     |
+| Thu, Nov 19 | Review the app flow and list gaps in the MVP.                            |
+| Fri, Nov 20 | Confirm the Supabase schema and apply the book-library migrations.       |
+| Sat, Nov 21 | Test searches and record incomplete results or metadata matches.         |
+| Sun, Nov 22 | Review notes and adjust the remaining work to the course schedule.       |
+| Mon, Nov 23 | Improve the search-to-overview flow and back navigation.                 |
+| Tue, Nov 24 | Improve loading, no-match, and error states.                             |
+| Wed, Nov 25 | Verify saving, loading, and removing books for signed-in users.          |
+| Thu, Nov 26 | Finalize reading status and rating behavior.                             |
+| Fri, Nov 27 | Add and refine rating controls.                                          |
 | Sat, Nov 28 | Sketch preference questions about themes, genre, difficulty, and length. |
-| Sun, Nov 29 | Decide which preference answers should affect recommendations. |
-| Mon, Nov 30 | Add structured review feedback to the database. |
-| Tue, Dec 1 | Build an explainable rule-based recommendation baseline. |
-| Wed, Dec 2 | Implement recommendations from saved books and feedback. |
-| Thu, Dec 3 | Add explanations for recommendation matches. |
-| Fri, Dec 4 | Test recommendations with different reader profiles. |
-| Sat, Dec 5 | Review available metadata and matching signals. |
-| Sun, Dec 6 | Review open issues and keep the scope realistic. |
-| Mon, Dec 7 | Verify synopsis-based vector search and stale-vector handling. |
-| Tue, Dec 8 | Test ISBN imports and background embedding retries. |
-| Wed, Dec 9 | Compare vector recommendations with the rule-based signals. |
-| Thu, Dec 10 | Verify account ownership and Row Level Security rules. |
-| Fri, Dec 11 | Run an end-to-end test with a fresh account. |
-| Sat, Dec 12 | Record the project demo video or GIF. |
-| Sun, Dec 13 | Fix issues found during the demo test. |
-| Mon, Dec 14 | Finalize the report, diagrams, and project screenshots. |
-| Tue, Dec 15 | Push the final project to GitHub and publish the class-channel post. |
-| Wed, Dec 16 | Submit the final report and confirm the sharing decision. |
+| Sun, Nov 29 | Decide which preference answers should affect recommendations.           |
+| Mon, Nov 30 | Add structured review feedback to the database.                          |
+| Tue, Dec 1  | Build an explainable rule-based recommendation baseline.                 |
+| Wed, Dec 2  | Implement recommendations from saved books and feedback.                 |
+| Thu, Dec 3  | Add explanations for recommendation matches.                             |
+| Fri, Dec 4  | Test recommendations with different reader profiles.                     |
+| Sat, Dec 5  | Review available metadata and matching signals.                          |
+| Sun, Dec 6  | Review open issues and keep the scope realistic.                         |
+| Mon, Dec 7  | Verify synopsis-based vector search and stale-vector handling.           |
+| Tue, Dec 8  | Test ISBN imports and background embedding retries.                      |
+| Wed, Dec 9  | Compare vector recommendations with the rule-based signals.              |
+| Thu, Dec 10 | Verify account ownership and Row Level Security rules.                   |
+| Fri, Dec 11 | Run an end-to-end test with a fresh account.                             |
+| Sat, Dec 12 | Record the project demo video or GIF.                                    |
+| Sun, Dec 13 | Fix issues found during the demo test.                                   |
+| Mon, Dec 14 | Finalize the report, diagrams, and project screenshots.                  |
+| Tue, Dec 15 | Push the final project to GitHub and publish the class-channel post.     |
+| Wed, Dec 16 | Submit the final report and confirm the sharing decision.                |
 
 ## Demo video or GIF
 
-[Watch the Blue Ribbon demo](./demo.mov)
+[Watch the Blue Ribbon demo](https://youtu.be/Cz4Ds2TPFQ0)
 
 ## What I learned
 
