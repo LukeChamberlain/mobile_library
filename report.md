@@ -7,7 +7,7 @@ Blue Ribbon is a responsive book-discovery and reading-tracker website. It helps
 ## Links
 
 - GitHub repository: [LukeChamberlain/mobile_library](https://github.com/LukeChamberlain/mobile_library)
-- Class-channel post: **Add the class-channel post link before submitting.**
+- Class-channel post: [Project post in class teams channel](https://teams.cloud.microsoft/l/message/19:b7a9fa30a7b445a086318d36000bc4af@thread.tacv2/1796833857759?tenantId=c6fc6e9b-51fb-48a8-b779-9ee564b40413&groupId=a934451f-d246-405c-b387-774fdd5b47c2&parentMessageId=1796833857759&teamName=CS%20452%20(Fall%202026)%20001&channelName=Report%20-%20Final%20Project&createdTime=1796833857759)
 - Sharing decision: yes, share
 
 ## Diagrams
